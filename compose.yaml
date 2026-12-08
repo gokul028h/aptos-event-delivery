@@ -25,6 +25,9 @@ services:
   worker1: &worker
     <<: *base
     command: ["python","-m","app.worker"]
+    environment:
+      <<: *env
+      TRACE_WORKER_CLAIMS: "${TRACE_WORKER_CLAIMS:-0}"
     stop_grace_period: 25s
     restart: on-failure
     depends_on:

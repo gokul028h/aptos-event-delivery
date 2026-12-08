@@ -45,6 +45,8 @@ def claim(now=None):
     with transaction(True) as db:
         if now is None:
             now = time.time()
+        if STOP.is_set():
+            return None
         # A claim consumes an attempt even if the remote outcome is unknown.
         expired = db.execute("""SELECT ep,part,seq FROM jobs
             WHERE head=1 AND state='pending' AND owner!='' AND due<=? AND attempts>=?
@@ -125,6 +127,8 @@ def run():
                 continue
             body = json.dumps({"delivery_id":job["id"],"tenant":job["tenant"],"partition_key":job["part"],
                                "sequence":job["seq"],"payload":json.loads(job["payload"])},separators=(",",":")).encode()
+            if os.getenv("TRACE_WORKER_CLAIMS") == "1":
+                print("claimed", job["id"], flush=True)
             try:
                 response = client.post(job["url"],content=body,headers={"Content-Type":"application/json",
                     "X-Delivery-ID":job["id"],"X-Signature":signatures(body)})
@@ -137,7 +141,11 @@ def run():
 if __name__=="__main__":
     init()
     signatures(b"")
-    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    def drain(*_):
+        STOP.set()
+        print("draining", flush=True)
+
+    signal.signal(signal.SIGTERM, drain)
     threads = [threading.Thread(target=run) for _ in range(4)]
     for thread in threads:
         thread.start()

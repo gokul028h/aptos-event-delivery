@@ -52,7 +52,13 @@ async def receive(mode:str, request:Request):
     supplied=dict(item.split("=",1) for item in request.headers.get("x-signature","").split(",") if "=" in item)
     verified = {k for k, v in keys.items() if hmac.compare_digest(
         supplied.get(k, ""), hmac.new(v.encode(), body, hashlib.sha256).hexdigest())}
-    if not verified:
+    trusted = verified
+    if mode == "rotate" and {"v1", "v2"} <= supplied.keys():
+        # Alternate independent one-key trust policies during overlap.
+        with closing(sqlite3.connect(PATH)) as reader:
+            count = reader.execute("SELECT count(*) FROM signatures WHERE versions='v1,v2'").fetchone()[0]
+        trusted = verified & {"v1" if count % 2 == 0 else "v2"}
+    if not trusted:
         raise HTTPException(401,"invalid signature")
     event=json.loads(body)
     if mode=="slow":
@@ -79,6 +85,8 @@ async def receive(mode:str, request:Request):
         if status==200:
             db.execute("INSERT OR IGNORE INTO receipts(id,endpoint,tenant,part,seq,at) VALUES(?,?,?,?,?,?)",
                 (event["delivery_id"],mode,event["tenant"],event["partition_key"],event["sequence"],time.time()))
+    if mode=="healthy" and first and event["payload"].get("_rollout_hold") is True:
+        await asyncio.sleep(8)
     if mode=="crash" and first:
         await asyncio.sleep(10)
     return Response(status_code=status,headers={"Retry-After":"30"} if status==429 else {})

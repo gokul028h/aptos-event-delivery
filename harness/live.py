@@ -120,6 +120,7 @@ def rotate_under_traffic(run):
     stages = [(stage, len(list(group))) for stage, group in groupby(verified())]
     assert [stage for stage, count in stages] == ["v1", "v1,v2", "v2"]
     assert sum(count for stage, count in stages) == len(ids)
+    assert dict(stages)["v1,v2"] >= 3  # Both alternating trust policies were exercised.
     return dict(stages)
 
 

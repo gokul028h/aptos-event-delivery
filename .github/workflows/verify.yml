@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      TRACE_WORKER_CLAIMS: "1"
       DELIVERY_IMAGE: aptos-delivery:${{ github.sha }}
       CONTROL: ${{ inputs.control || 'normal' }}
     steps:

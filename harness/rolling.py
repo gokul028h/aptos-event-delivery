@@ -20,9 +20,9 @@ def verify(project, api, partner):
     def compose(*args):
         return subprocess.check_output(["docker", "compose", "-p", project, *args], text=True).strip()
 
-    def submit(client, event, key):
+    def submit(client, event, key, hold=False):
         response = client.post(api + "/events", json={"tenant": "B", "event_id": prefix + event,
-                               "partition_key": prefix + key, "payload": {"event": event}})
+                               "partition_key": prefix + key, "payload": {"event": event, "_rollout_hold": hold}})
         response.raise_for_status()
         body = response.json()
         return body["deliveries"][0], (prefix + key, body["sequence"])
@@ -44,13 +44,35 @@ def verify(project, api, partner):
             for worker in ("worker1", "worker2"):
                 before = compose("ps", "-q", worker)
                 assert before, f"{worker} is missing"
-                compose("stop", worker)
+                def log():
+                    result = subprocess.run(["docker", "logs", before], text=True, capture_output=True, check=True)
+                    return result.stdout.splitlines()
+
+                held = dict(submit(client, worker + str(i), worker + str(i), hold=True) for i in range(6))
+                peers.extend(held.items())
+                def inflight():
+                    for line in reversed(log()):
+                        delivery = line.removeprefix("claimed ")
+                        if delivery in held and client.get(f"{api}/deliveries/{delivery}/explain").json().get("reason") == "attempt_in_progress":
+                            return delivery
+                active = until(inflight, bool, 25)
+                assert active in held
+                start = time.monotonic()
+                stopping = subprocess.Popen(["docker", "compose", "-p", project, "stop", worker])
+                try:
+                    until(log, lambda lines: "draining" in lines, 8)
+                    marker, stream = submit(client, worker, worker)
+                    until(lambda: client.get(f"{api}/deliveries/{marker}/explain").json()["state"], lambda s: s == "done")
+                    assert stopping.poll() is None, "peer marker completed after drain exited"
+                    peers.append((marker, stream))
+                finally:
+                    assert stopping.wait(timeout=25) == 0
+                assert time.monotonic() - start <= 25
+                lines = log()
+                assert not any(line.startswith("claimed ") for line in lines[lines.index("draining")+1:])
                 exit_code = subprocess.check_output(
                     ["docker", "inspect", "--format", "{{.State.ExitCode}}", before], text=True).strip()
                 assert exit_code == "0", (worker, exit_code)
-                marker, stream = submit(client, worker, worker)
-                until(lambda: client.get(f"{api}/deliveries/{marker}/explain").json()["state"], lambda s: s == "done")
-                peers.append((marker, stream))
                 compose("up", "-d", "--no-deps", "--force-recreate", worker)
                 assert compose("ps", "-q", worker) != before
         finally:
@@ -81,7 +103,7 @@ def verify(project, api, partner):
         for delivery in accepted:
             until(lambda: client.get(f"{api}/deliveries/{delivery}/explain").json()["state"], lambda s: s == "done")
         print(json.dumps(dict(test="rolling", accepted=len(accepted), distinct_receipts=len(seen),
-                              streams=len(previous), graceful_exits=2, peer_only_receipts=len(peers))))
+                              streams=len(previous), graceful_exits=2, peer_only_receipts=2, observed_inflight=2)))
 
 
 if __name__ == "__main__":
