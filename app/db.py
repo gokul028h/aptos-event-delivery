@@ -5,6 +5,7 @@ import sqlite3
 import time
 import uuid
 import threading
+import random
 from contextlib import contextmanager
 
 PATH = os.environ.get("LEDGER_DB", "events.db")
@@ -20,6 +21,9 @@ MAX_TENANT_CLAIMS = 7
 def worker_connection():
     with closing(sqlite3.connect(PATH, timeout=30, isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
+        # A machine power failure may replay recent dispatch progress. Stable IDs
+        # and receiver deduplication cover it. API acceptance uses FULL sync.
+        db.execute("PRAGMA synchronous=NORMAL")
         _worker.db = db
         try:
             yield
@@ -33,7 +37,21 @@ def transaction(write=False):
     db = cached or sqlite3.connect(PATH, timeout=30, isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write:
+            # SQLite's default busy handler eventually polls at 100 ms. A hot
+            # worker can reacquire the lock many times between those polls.
+            db.execute("PRAGMA busy_timeout=5")
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(random.uniform(.001, .004))
+        else:
+            db.execute("BEGIN")
         yield db
         db.commit()
     finally:

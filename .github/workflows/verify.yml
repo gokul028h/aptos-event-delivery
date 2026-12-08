@@ -36,6 +36,10 @@ jobs:
           PY
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+      - name: Live delivery and fairness checks
+        run: |
+          python -m harness.live
+          python -m harness.flood
       - name: Build candidate
         run: docker build -t "$DELIVERY_IMAGE" .
       - name: Add vulnerable dependency to disposable scan control

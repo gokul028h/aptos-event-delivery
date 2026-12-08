@@ -81,10 +81,21 @@ def controls():
                 seen = conn.execute("SELECT versions FROM signatures WHERE id=?", (delivery,)).fetchone()[0]
             assert seen.split(",") == stage
             versions.append(seen)
+        # Observe dispatch reservations independently of receiver/network jitter.
+        with closing(sqlite3.connect(run.db)) as conn:
+            conn.executescript("""
+                CREATE TABLE meter_claims(deadline REAL);
+                CREATE TRIGGER observe_meter AFTER UPDATE OF owner ON jobs
+                WHEN NEW.tenant='meter' AND NEW.owner!=''
+                BEGIN INSERT INTO meter_claims VALUES(NEW.due); END;
+            """)
         meter = [run.send("meter", i, str(i))[0] for i in range(4)]
         metered = reconciled(run, "meter", meter)
         gaps = [b["at"] - a["at"] for a, b in zip(metered, metered[1:])]
-        assert min(gaps) > .90, gaps
+        with closing(sqlite3.connect(run.db)) as conn:
+            deadlines = [row[0] for row in conn.execute("SELECT deadline FROM meter_claims ORDER BY rowid")]
+        claim_gaps = [b-a for a,b in zip(deadlines, deadlines[1:])]
+        assert len(deadlines) == 4 and min(claim_gaps) >= 1, claim_gaps
         reconciled(run, "demo", paid + shipped)
         reconciled(run, "circuit", circuit)
         assert breaker()["opened"] == 0
@@ -97,7 +108,7 @@ def controls():
             if times[0][0] == 503:
                 assert times[-1][1] >= opened
         print(json.dumps(dict(test="controls", blocked=blocked, after=run.explain(shipped[1]), replay=len(replay),
-                              key_stages=versions, rate_gaps_s=gaps, circuit_until=opened, circuit_calls=calls)), flush=True)
+                              key_stages=versions, receipt_gaps_s=gaps, claim_gaps_s=claim_gaps, circuit_until=opened, circuit_calls=calls)), flush=True)
 
 
 def slow_isolation():

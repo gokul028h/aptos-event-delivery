@@ -14,9 +14,9 @@ from harness.stack import stack, until
 def seed(path, tenants, count):
     prefix = uuid.uuid4().hex[:12]
     with closing(sqlite3.connect(path, timeout=30)) as conn:
-        for start in range(0, count, 500):
+        for start in range(0, count, 10000):
             with conn:
-                for i in range(start, min(start + 500, count)):
+                for i in range(start, min(start + 10000, count)):
                     for tenant in tenants:
                         insert_event(conn, tenant, f"{prefix}-{i}", f"key-{i % 100}", "{}")
 
@@ -74,6 +74,14 @@ def noisy_neighbor(drain=False):
         p95 = sorted(samples)[math.ceil(.95 * len(samples)) - 1]
         print(json.dumps(dict(test="equal_weight", generated=100000, pending_at_first_B=depth,
                               samples_s=[round(n, 4) for n in samples], p95_s=round(p95, 4))), flush=True)
+        if p95 >= 2:
+            with closing(sqlite3.connect(run.db)) as conn:
+                print("B timeline (accept, ack, attempts)", list(conn.execute("""
+                    SELECT e.accepted,j.finished,j.attempts FROM events e JOIN jobs j USING(seq)
+                    WHERE e.tenant='B' ORDER BY e.seq""")), flush=True)
+            with closing(sqlite3.connect(run.receipt_db)) as conn:
+                print("Receipts per second", list(conn.execute("""
+                    SELECT cast(at AS int),tenant,count(*) FROM receipts GROUP BY 1,2 ORDER BY 1,2""")), flush=True)
         assert depth >= 99000 and min(samples) >= 0 and p95 < 2
         if drain:
             reconcile_backlog(run, 100010, timeout=3600)
