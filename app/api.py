@@ -165,7 +165,7 @@ def monitor_data(tenant: str = ""):
     return dict(observed_at=now,tenants=tenants,counts=counts,endpoints=endpoints,
                 deliveries=deliveries,series=series,
                 profile={"name":os.environ.get("AUTHOR_NAME","Gokul Raj"),
-                         "email":os.environ.get("AUTHOR_EMAIL","")})
+                         "email":os.environ.get("AUTHOR_EMAIL","mailsforgokulraj@gmail.com")})
 
 @app.get("/dashboard.js", include_in_schema=False)
 def dashboard_script():
