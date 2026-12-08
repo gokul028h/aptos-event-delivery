@@ -1,0 +1,53 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import random
+import sqlite3
+import time
+from pathlib import Path
+from fastapi import FastAPI, Request, HTTPException, Response
+
+app = FastAPI()
+PATH = os.environ.get("RECEIPT_DB","/data/receipts.db")
+
+
+def connection():
+    db = sqlite3.connect(PATH)
+    db.execute("""CREATE TABLE IF NOT EXISTS receipts(n INTEGER PRIMARY KEY,id TEXT UNIQUE,
+               endpoint TEXT,tenant TEXT,part TEXT,seq INTEGER, at REAL)""")
+    db.execute("CREATE TABLE IF NOT EXISTS calls(n INTEGER PRIMARY KEY,ep TEXT,id TEXT,status INTEGER,at REAL)")
+    return db
+
+
+@app.get("/receipts")
+def receipts(after:int=0):
+    with connection() as db:
+        db.row_factory=sqlite3.Row
+        return [dict(r) for r in db.execute("SELECT * FROM receipts WHERE n>? ORDER BY n LIMIT 5000",(after,))]
+
+
+@app.post("/hooks/{mode}")
+async def receive(mode:str, request:Request):
+    body=await request.body()
+    keys=json.loads(Path(os.environ["SIGNING_KEYS_FILE"]).read_text())
+    supplied=dict(item.split("=",1) for item in request.headers.get("x-signature","").split(",") if "=" in item)
+    if not any(hmac.compare_digest(supplied.get(k,""), hmac.new(v.encode(),body,hashlib.sha256).hexdigest())
+               for k,v in keys.items()):
+        raise HTTPException(401,"invalid signature")
+    event=json.loads(body)
+    if mode=="slow":
+        await asyncio.sleep(10)
+    with connection() as db:
+        first=not db.execute("SELECT 1 FROM calls WHERE id=? LIMIT 1",(event["delivery_id"],)).fetchone()
+        status=200
+        if mode=="limited" and first:
+            status=429
+        elif mode=="flap" and random.random()<0.4:
+            status=500
+        db.execute("INSERT INTO calls(ep,id,status,at) VALUES(?,?,?,?)",(mode,event["delivery_id"],status,time.time()))
+        if status==200:
+            db.execute("INSERT OR IGNORE INTO receipts(id,endpoint,tenant,part,seq,at) VALUES(?,?,?,?,?,?)",
+                (event["delivery_id"],mode,event["tenant"],event["partition_key"],event["sequence"],time.time()))
+    return Response(status_code=status,headers={"Retry-After":"30"} if status==429 else {})

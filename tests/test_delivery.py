@@ -1,0 +1,90 @@
+import concurrent.futures
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from app import db,worker,api
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path=patch.object(db,"PATH",str(Path(self.tmp.name)/"events.db"))
+        self.path.start()
+        self.addCleanup(self.path.stop)
+        db.init()
+        with db.transaction(True) as conn:
+            for tenant,weight in [("A",3),("B",1)]:
+                conn.execute("INSERT INTO tenants VALUES(?,?,0)",(tenant,weight))
+                conn.execute("INSERT INTO endpoints(id,tenant,url,rate,tokens) VALUES(?,?,?,1000,1000)",
+                             (tenant,tenant,"http://localhost"))
+
+    def send(self,i,tenant="A",part="order"):
+        return db.ingest(tenant,str(i),part,{"i":i})["deliveries"][0]
+
+    def test_parallel_ingest_and_claim(self):
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            self.assertEqual(len(set(pool.map(self.send,[1]*16))),1)
+            jobs=list(pool.map(worker.claim,[100]*8))
+        self.assertEqual(sum(j is not None for j in jobs),1)
+        with self.assertRaises(ValueError):
+            db.ingest("A","1","order",{})
+
+    def test_unknown_outcome_and_fencing(self):
+        first=self.send(1)
+        second=self.send(2)
+        old=worker.claim(100)
+        replacement=worker.claim(146)
+        self.assertEqual(replacement["id"],first)
+        worker.finish(old,200,None,147)
+        self.assertIsNone(worker.claim(148))
+        worker.finish(replacement,200,None,149)
+        self.assertEqual(worker.claim(150)["id"],second)
+
+    def test_quarantine_includes_new_arrivals(self):
+        a,b=self.send(1),self.send(2)
+        with patch.object(worker,"LIMIT",1):
+            worker.finish(worker.claim(100),500,None,100)
+        c=self.send(3)
+        self.assertIsNone(worker.claim(200))
+        self.assertEqual(api.replay(c)["restored"],3)
+        for expected in (a,b,c):
+            j=worker.claim(201)
+            self.assertEqual(j["id"],expected)
+            worker.finish(j,200,None,201)
+
+    def test_rate_pause_explain_and_isolation(self):
+        import time
+        now=time.time()
+        a=self.send(1)
+        b=self.send(2)
+        worker.finish(worker.claim(now),429,"30",now)
+        self.send(1,"B")
+        self.assertEqual(worker.claim(now+1)["tenant"],"B")
+        self.assertIsNone(worker.claim(now+29))
+        self.assertEqual(api.explain(b)["head"]["reason"],"endpoint_retry_after")
+        self.assertEqual(worker.claim(now+30)["id"],a)
+
+    def test_breaker_single_probe(self):
+        for i in range(7):
+            self.send(i,part=str(i))
+        for i in range(5):
+            worker.finish(worker.claim(100),500,None,100)
+        self.assertIsNone(worker.claim(129))
+        probe=worker.claim(130)
+        self.assertIsNone(worker.claim(131))
+        worker.finish(probe,200,None,131)
+        self.assertIsNotNone(worker.claim(131))
+
+    def test_weighted_share(self):
+        for i in range(50):
+            for tenant in ["A","B"]:
+                self.send(i,tenant,str(i))
+        tenants=[]
+        for i in range(40):
+            j=worker.claim(100)
+            tenants.append(j["tenant"])
+            worker.finish(j,200,None,100)
+        self.assertEqual(tenants.count("A"),30)
