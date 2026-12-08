@@ -112,6 +112,8 @@ def metrics():
         return {"queues":[dict(r) for r in queues],"endpoints":[dict(r) for r in db.execute(
             "SELECT id,pause,opened,probe FROM endpoints")]}
 
+@app.get("/", include_in_schema=False)
+@app.get("/monitor", include_in_schema=False)
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
     return FileResponse(Path(__file__).with_name("dashboard.html"), media_type="text/html")
@@ -135,3 +137,32 @@ def latency():
                              dead=counts.get("dead", 0), p50_s=values[(n-1)//2] if n else None,
                              p95_s=values[math.ceil(.95*n)-1] if n else None))
     return {"observed_at": observed, "tenants": rows}
+
+@app.get("/monitor/data")
+def monitor_data(tenant: str = ""):
+    with transaction() as db:
+        now = time.time()
+        tenants = [dict(r) for r in db.execute("SELECT id,weight FROM tenants ORDER BY id")]
+        deliveries = [dict(r) for r in db.execute("""
+            SELECT j.id,j.tenant,j.ep,j.part,j.seq,j.state,j.attempts,j.status,j.finished,e.accepted
+            FROM jobs j JOIN events e USING(seq)
+            WHERE (?='' OR j.tenant=?) ORDER BY j.seq DESC,j.ep LIMIT 60
+        """, (tenant,tenant))]
+        counts = dict(db.execute("SELECT state,count(*) FROM jobs WHERE (?='' OR tenant=?) GROUP BY state",(tenant,tenant)))
+        endpoints = [dict(r) for r in db.execute(
+            "SELECT id,tenant,rate,pause,opened,probe FROM endpoints WHERE (?='' OR tenant=?) ORDER BY id",(tenant,tenant))]
+        start = int(now // 10)*10-290
+        accepted = dict(db.execute("""
+            SELECT cast(accepted/10 AS INTEGER)*10,count(*) FROM events
+            WHERE accepted>=? AND (?='' OR tenant=?) GROUP BY 1
+        """,(start,tenant,tenant)))
+        completed = dict(db.execute("""
+            SELECT cast(finished/10 AS INTEGER)*10,count(*) FROM jobs
+            WHERE state='done' AND finished>=? AND (?='' OR tenant=?) GROUP BY 1
+        """,(start,tenant,tenant)))
+        series = [dict(at=t,accepted=accepted.get(t,0),completed=completed.get(t,0))
+                  for t in range(start,start+300,10)]
+    return dict(observed_at=now,tenants=tenants,counts=counts,endpoints=endpoints,
+                deliveries=deliveries,series=series,
+                profile={"name":os.environ.get("AUTHOR_NAME","Gokul Raj"),
+                         "email":os.environ.get("AUTHOR_EMAIL","")})

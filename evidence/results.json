@@ -274,5 +274,250 @@
       "slow_claims": 7,
       "fast_latency_s": 0.033483028411865234
     }
-  ]
+  ],
+  "docker_full_reconciliation": [
+    {
+      "test": "equal_weight",
+      "generated": 100000,
+      "pending_at_first_B": 99986,
+      "samples_s": [
+        0.0564,
+        0.0789,
+        0.1271,
+        0.1582,
+        0.1961,
+        0.2312,
+        0.274,
+        0.3175,
+        0.3562,
+        0.4037
+      ],
+      "p95_s": 0.4037
+    },
+    {
+      "test": "full_drain",
+      "accepted": 100010,
+      "receipts": 100010,
+      "missing": 0,
+      "inversions": 0
+    },
+    {
+      "test": "equal_weight",
+      "generated": 100000,
+      "pending_at_first_B": 99992,
+      "samples_s": [
+        0.26,
+        0.3555,
+        0.3164,
+        0.3842,
+        0.4633,
+        0.521,
+        0.5492,
+        0.5534,
+        0.5376,
+        0.5585
+      ],
+      "p95_s": 0.5585
+    },
+    {
+      "test": "weighted",
+      "seconds": 60,
+      "receipts": {
+        "A": 5944,
+        "B": 1981
+      },
+      "pending": {
+        "A": 9032,
+        "B": 13011
+      },
+      "ratio": 3.0005
+    }
+  ],
+  "ci_fixture_correction": "The fast CI host drained 15,000 events per tenant. The final fixture has 100,000 per tenant, exceeding the 61,000 maximum permits in a minute at 1,000 requests per second.",
+  "final_fairness": [
+    {
+      "test": "equal_weight",
+      "generated": 100000,
+      "pending_at_first_B": 99981,
+      "samples_s": [
+        0.162,
+        0.0676,
+        0.12,
+        0.1567,
+        0.2227,
+        0.2786,
+        0.3355,
+        0.4791,
+        0.5316,
+        0.5982
+      ],
+      "p95_s": 0.5982
+    },
+    {
+      "test": "equal_weight",
+      "generated": 100000,
+      "pending_at_first_B": 99978,
+      "samples_s": [
+        0.0766,
+        0.0926,
+        0.1569,
+        0.2265,
+        0.2989,
+        0.3871,
+        0.4436,
+        0.4897,
+        0.5432,
+        0.6185
+      ],
+      "p95_s": 0.6185
+    },
+    {
+      "test": "weighted",
+      "seconds": 60,
+      "fixture_per_tenant": 100000,
+      "receipts": {
+        "A": 4167,
+        "B": 1389
+      },
+      "pending": {
+        "A": 95813,
+        "B": 98604
+      },
+      "ratio": 3.0
+    }
+  ],
+  "extracted_zip_verification": {
+    "compose_start_exit": 0,
+    "unit_tests": 9,
+    "live": [
+      {
+        "test": "crash_and_mixed",
+        "crash_attempts": 2,
+        "crash_effects": 2,
+        "ordered_mixed": 8,
+        "retry_after_gaps_s": [
+          30.080427646636963,
+          30.034360647201538
+        ]
+      },
+      {
+        "test": "controls",
+        "blocked": {
+          "delivery_id": "6e0c1a1051f542789c90ac654650a34d",
+          "state": "pending",
+          "observed_at": 1796743604.6112177,
+          "reason": "earlier_delivery_pending",
+          "head": {
+            "id": "5ed536400d0740db8bd19e65afd2f177",
+            "sequence": 1,
+            "reason": "endpoint_retry_after",
+            "last_status": 429
+          },
+          "controls": {
+            "endpoint_retry_after": 1796743634.4223328,
+            "retry_backoff": 1796743605.1672664
+          }
+        },
+        "after": {
+          "delivery_id": "6e0c1a1051f542789c90ac654650a34d",
+          "state": "done",
+          "observed_at": 1796743635.184372,
+          "reason": "acknowledged",
+          "finished": 1796743634.452458
+        },
+        "replay": 3,
+        "key_stages": {
+          "v1": 3,
+          "v1,v2": 3,
+          "v2": 3
+        },
+        "receipt_gaps_s": [
+          1.0012619495391846,
+          1.0025193691253662,
+          1.0065202713012695
+        ],
+        "claim_gaps_s": [
+          1.0016348361968994,
+          1.0038816928863525,
+          1.0079388618469238
+        ],
+        "circuit_until": 1796743634.835743,
+        "circuit_calls": [
+          [
+            503,
+            1796743604.6873887
+          ],
+          [
+            503,
+            1796743604.720792
+          ],
+          [
+            503,
+            1796743604.768109
+          ],
+          [
+            503,
+            1796743604.7854028
+          ],
+          [
+            503,
+            1796743604.8179207
+          ],
+          [
+            200,
+            1796743604.8450818
+          ],
+          [
+            200,
+            1796743634.853243
+          ],
+          [
+            200,
+            1796743634.874514
+          ],
+          [
+            200,
+            1796743634.933123
+          ],
+          [
+            200,
+            1796743634.9509223
+          ],
+          [
+            200,
+            1796743634.9703045
+          ],
+          [
+            200,
+            1796743634.9839125
+          ],
+          [
+            200,
+            1796743634.9903598
+          ],
+          [
+            200,
+            1796743635.0010512
+          ]
+        ]
+      },
+      {
+        "test": "slow_isolation",
+        "slow_claims": 7,
+        "fast_latency_s": 0.04111909866333008
+      }
+    ],
+    "rolling": [
+      {
+        "test": "rolling",
+        "accepted": 160,
+        "distinct_receipts": 160,
+        "streams": 14,
+        "graceful_exits": 2,
+        "peer_only_receipts": 2
+      }
+    ],
+    "exit_code": 0
+  },
+  "publishing": "Final corrections remain local at user request. The last remote CI result predates the enlarged fixture."
 }

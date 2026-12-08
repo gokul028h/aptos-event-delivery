@@ -89,7 +89,9 @@ def noisy_neighbor(drain=False):
 
 def weighted():
     with stack({"A": (3, [("healthy", 1000)]), "B": (1, [("healthy", 1000)])}) as run:
-        seed(run.db, ["A", "B"], 15000)
+        # Each 1,000/s bucket admits at most 61,000 requests in one minute,
+        # including its initial burst. Keep both tenants backlogged on fast hosts.
+        seed(run.db, ["A", "B"], 100000)
         run.workers()
         until(lambda: run.receipts("B"), bool)
         start = time.time()
@@ -100,8 +102,8 @@ def weighted():
         ratio = counts["A"] / counts["B"]
         with closing(sqlite3.connect(run.db)) as conn:
             pending = dict(conn.execute("SELECT tenant,count(*) FROM jobs WHERE state='pending' GROUP BY tenant"))
-        print(json.dumps(dict(test="weighted", seconds=60, receipts=counts, pending=pending, ratio=round(ratio, 4))), flush=True)
-        assert min(pending.values()) > 0 and len(pending) == 2 and 2.7 <= ratio <= 3.3
+        print(json.dumps(dict(test="weighted", seconds=60, fixture_per_tenant=100000, receipts=counts, pending=pending, ratio=round(ratio, 4))), flush=True)
+        assert len(pending) == 2 and min(pending.values()) > 0 and 2.7 <= ratio <= 3.3
 
 
 if __name__ == "__main__":
