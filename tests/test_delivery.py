@@ -127,3 +127,18 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("B", window[:6])
         self.assertGreaterEqual(window.count("B"), 2)
         self.assertGreaterEqual(window.count("A"), 8)
+
+    def test_monitor_counts_filter_and_history(self):
+        first=self.send(1)
+        self.send(2)
+        self.send(1,"B")
+        import time
+        now=time.time()
+        worker.finish(worker.claim(now),200,None,now)
+        snapshot=api.monitor_data("A")
+        self.assertEqual(snapshot["counts"],{"done":1,"pending":1})
+        self.assertEqual(len(snapshot["series"]),30)
+        self.assertEqual({row["tenant"] for row in snapshot["deliveries"]},{"A"})
+        self.assertEqual(sum(row["accepted"] for row in snapshot["series"]),2)
+        self.assertEqual(sum(row["completed"] for row in snapshot["series"]),1)
+        self.assertEqual(api.monitor_data("missing")["deliveries"],[])

@@ -82,3 +82,11 @@ The private repository's [verification workflow](.github/workflows/verify.yml) r
 * With another week, I would first load-test the 30-tenant, 200-endpoint distribution with different partner latencies and measure write-lock waits. I would use those results to size isolated HTTP capacity or move stream heads and claims to PostgreSQL. Before exposing ingress, I would add credential-based tenant identity, scoped operator access, a secret manager and restore testing. Attempt history and retention would follow the same stream and delivery IDs.
 
 The submission ZIP also contains `history.bundle`. To inspect the private commit history offline, use `git clone history.bundle review-history`.
+
+## Interactive operator dashboard
+
+Open http://localhost:8000/ or /monitor. The dashboard polls /monitor/data every two seconds and charts actual accepted events and acknowledged deliveries in ten-second buckets. Choose the demo tenant and click the paid/shipped demo button. Inspect a limited-partner shipment to see its earlier payment and pause deadline, then watch acknowledgement after recovery.
+
+Publish event accepts a JSON object. Inspect opens a live explanation. Replay is available for quarantined deliveries and restores the stream in order. The light/dark setting persists in your browser. Empty chart windows mean no recent activity. Connection failures show a retry status with the last observed values retained.
+
+AUTHOR_NAME and AUTHOR_EMAIL configure attribution. The local demonstration assumes trusted operator access.
