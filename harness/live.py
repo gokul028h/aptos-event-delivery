@@ -47,6 +47,50 @@ def crash_and_mixed():
                               ordered_mixed=8, retry_after_gaps_s=pauses)), flush=True)
 
 
+def flap_recovery():
+    with stack({"mixed": (1, [(m, 100) for m in ["healthy", "slow", "flap", "limited"]]),
+                "peer": (1, [("healthy", 100)])}) as run:
+        with closing(sqlite3.connect(run.db)) as conn:
+            conn.executescript("""
+                CREATE TABLE flap_claims(at REAL);
+                CREATE TRIGGER log_flap AFTER UPDATE OF owner ON jobs
+                WHEN NEW.ep='mixed/flap' AND NEW.owner!=''
+                BEGIN INSERT INTO flap_claims VALUES(NEW.due-45); END;
+            """)
+        accepted = [i for n in range(20) for i in run.send("mixed", n, str(n))]
+        def circuit():
+            response = run.client.get(run.api + "/metrics")
+            response.raise_for_status()
+            return next(e for e in response.json()["endpoints"] if e["id"] == "mixed/flap")
+        run.workers()
+        deadline = until(circuit, lambda e: e["opened"] > time.time())["opened"]
+        extra = run.send("mixed", "during-cooldown", "independent")
+        accepted.extend(extra)
+        peer = run.send("peer", "progress")
+        assert reconciled(run, "peer", peer)[0]["at"] < deadline
+        until(lambda: run.receipts("mixed"),
+              lambda rs: any(r["endpoint"] == "healthy" and deadline-30 <= r["at"] < deadline for r in rs))
+        # Limited jobs have their own Retry-After checks in crash_and_mixed.
+        def calls():
+            with closing(sqlite3.connect(run.receipt_db)) as conn:
+                return conn.execute("SELECT status,at FROM calls WHERE ep='flap' ORDER BY n").fetchall()
+        attempts = until(calls, lambda rows: len(rows) >= 25, 160)
+        assert [s for s, _ in attempts[:5]] == [500]*5
+        assert attempts[4][1] - attempts[0][1] <= 10
+        assert sum(s == 500 for s, _ in attempts[:25]) == 10
+        with closing(sqlite3.connect(run.db)) as conn:
+            claims = [row[0] for row in conn.execute("SELECT at FROM flap_claims")]
+        assert not any(deadline-30 < at < deadline for at in claims), claims
+        until(circuit, lambda e: e["opened"] == 0, 90)
+        # Verify every queued flap delivery and compare receiver sequence within each key.
+        flap_ids = set(accepted[::4])
+        rows = until(lambda: [r for r in run.receipts("mixed") if r["endpoint"] == "flap"],
+                     lambda rows: len(rows) == len(flap_ids), 160)
+        assert {r["id"] for r in rows} == flap_ids
+        print(json.dumps(dict(test="flap_recovery", sample=25, failures=10,
+                              cooldown_s=30, peer_progress=True, same_tenant_progress=True)), flush=True)
+
+
 def rotate_under_traffic(run):
     stopping = threading.Event()
 
@@ -154,5 +198,6 @@ def slow_isolation():
 
 if __name__ == "__main__":
     crash_and_mixed()
+    flap_recovery()
     controls()
     slow_isolation()

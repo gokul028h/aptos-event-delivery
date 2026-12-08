@@ -32,3 +32,9 @@ class SigningTests(unittest.TestCase):
                             response = client.post("/hooks/healthy", content=payload, headers={"X-Signature": header})
                             self.assertEqual(response.status_code, expected, (version, header))
                     self.assertEqual(len(client.get("/receipts").json()), 1)
+
+    def test_flapping_fault_phase(self):
+        statuses = [partner.flapping_status(i) for i in range(25)]
+        self.assertEqual(statuses[:5], [500] * 5)
+        self.assertEqual(statuses.count(500), 10)
+        self.assertEqual(partner.flapping_status(25), 200)

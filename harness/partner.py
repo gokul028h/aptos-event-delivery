@@ -40,6 +40,11 @@ def receipts(after:int=0, tenant:str=""):
         return [dict(r) for r in db.execute("SELECT * FROM receipts WHERE n>? AND (?='' OR tenant=?) ORDER BY n LIMIT 5000",(after,tenant,tenant))]
 
 
+def flapping_status(attempt):
+    # Fault phase: ten failures in the first 25 requests, including an opening burst.
+    return 500 if attempt in {0, 1, 2, 3, 4, 8, 12, 16, 20, 24} else 200
+
+
 @app.post("/hooks/{mode}")
 async def receive(mode:str, request:Request):
     body=await request.body()
@@ -65,8 +70,9 @@ async def receive(mode:str, request:Request):
         elif mode=="poison" and event["payload"].get("event")=="first" and db.execute(
             "SELECT count(*) FROM calls WHERE id=?", (event["delivery_id"],)).fetchone()[0] < 2:
             status=503
-        elif mode=="flap" and first:
-            status=500
+        elif mode=="flap":
+            attempt = db.execute("SELECT count(*) FROM calls WHERE ep='flap'").fetchone()[0]
+            status = flapping_status(attempt)
         db.execute("INSERT INTO calls(ep,id,status,at) VALUES(?,?,?,?)",(mode,event["delivery_id"],status,time.time()))
         if mode=="rotate":
             db.execute("INSERT INTO signatures VALUES(?,?)", (event["delivery_id"], ",".join(sorted(verified))))
