@@ -86,3 +86,50 @@ window.addEventListener('resize',()=>latest&&chart(latest.series));
 themeButton.addEventListener('click',()=>latest&&chart(latest.series));
 async function poll(){await refresh();setTimeout(poll,2000);}
 poll();
+
+async function inspect(id) {
+ selected=id;
+ try {
+  const data=await request('/deliveries/'+encodeURIComponent(id)+'/explain');
+  const lines=['Delivery '+id,'State: '+data.state,'Reason: '+data.reason.replaceAll('_',' ')];
+  if(data.head) lines.push('Blocking head: '+data.head.id,'Sequence: '+data.head.sequence,'Head condition: '+data.head.reason.replaceAll('_',' '),'Last HTTP status: '+(data.head.last_status??'No attempt recorded'));
+  for(const [key,deadline] of Object.entries(data.controls||{})) lines.push(key.replaceAll('_',' ')+': '+new Date(deadline*1000).toLocaleTimeString());
+  if(data.finished) lines.push('Acknowledged: '+new Date(data.finished*1000).toLocaleString());
+  byId('detail').textContent=lines.join('\n');
+  byId('replay').hidden=data.state!=='dead';
+ }catch(error){byId('detail').textContent=error.message;}
+}
+async function publish(tenant, part, payload) {
+ return request('/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tenant,partition_key:part,event_id:crypto.randomUUID(),payload})});
+}
+async function action(button, work) {
+ button.disabled=true;
+ try{await work();await refresh();}catch(error){byId('notice').textContent=error.message;}
+ finally{button.disabled=false;}
+}
+byId('eventForm').onsubmit=event=>{
+ event.preventDefault();
+ action(event.submitter,async()=>{
+  const payload=JSON.parse(byId('payload').value);
+  if(!payload||Array.isArray(payload)||typeof payload!=='object')throw new Error('Payload must be a JSON object.');
+  const result=await publish(byId('tenant').value,byId('partition').value,payload);
+  byId('notice').textContent='Accepted sequence '+result.sequence+' · '+result.deliveries.length+' partner deliveries';
+  if(result.deliveries.length)await inspect(result.deliveries[0]);
+ });
+};
+byId('demo').onclick=()=>action(byId('demo'),async()=>{
+ const part='demo-'+Date.now();
+ byId('partition').value=part;
+ const tenant=byId('tenant').value;
+ await publish(tenant,part,{status:'paid',event:'paid'});
+ const result=await publish(tenant,part,{status:'shipped',event:'shipped'});
+ byId('notice').textContent='Published paid and shipped for '+part+'. Inspect the limited partner to see the ordering dependency. Demo tenant includes a 30-second pause.';
+ const limited=latest.endpoints.find(e=>e.tenant===tenant&&e.id.endsWith('/limited'));
+ const sorted=latest.endpoints.filter(e=>e.tenant===tenant).sort((a,b)=>a.id.localeCompare(b.id));
+ const index=limited?sorted.findIndex(e=>e.id===limited.id):0;
+ if(result.deliveries[index])await inspect(result.deliveries[index]);
+});
+byId('replay').onclick=()=>action(byId('replay'),async()=>{
+ const result=await request('/deliveries/'+encodeURIComponent(selected)+'/replay',{method:'POST'});
+ byId('notice').textContent='Restored '+result.restored+' deliveries in stream order.';
+});
