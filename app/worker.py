@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from app.db import init, transaction
+from app.db import MAX_TENANT_CLAIMS, init, transaction, worker_connection
 
 LEASE = 45
 LIMIT = int(os.environ.get("MAX_ATTEMPTS", 8))
@@ -35,10 +35,17 @@ def retry_seconds(value, now):
             return 1
 
 
-def claim(now):
+def claim(now=None):
     with transaction(True) as db:
+        if now is None:
+            now = time.time()
         # Stride scheduling: one dispatch advances virtual time inversely to weight.
-        tenants = db.execute("SELECT * FROM tenants ORDER BY pass,id").fetchall()
+        tenants = db.execute("""
+            SELECT * FROM tenants t WHERE (
+                SELECT count(*) FROM jobs j
+                WHERE j.tenant=t.id AND j.owner!='' AND j.due>?
+            ) < ? ORDER BY pass,id
+        """, (now, MAX_TENANT_CLAIMS)).fetchall()
         for tenant in tenants:
             job = db.execute("""
               SELECT j.*, e.url,e.rate,e.tokens,e.refill,e.opened,e.probe,v.payload
@@ -63,8 +70,10 @@ def claim(now):
     return None
 
 
-def finish(job, status, retry_after, now):
+def finish(job, status, retry_after, now=None):
     with transaction(True) as db:
+        if now is None:
+            now = time.time()
         current = db.execute("SELECT owner FROM jobs WHERE id=?", (job["id"],)).fetchone()
         if current[0]!=job["owner"]:
             return
@@ -94,9 +103,9 @@ def finish(job, status, retry_after, now):
 
 
 def run():
-    with httpx.Client(timeout=15, trust_env=False) as client:
+    with worker_connection(), httpx.Client(timeout=15, trust_env=False) as client:
         while not STOP.is_set():
-            job = claim(time.time())
+            job = claim()
             if job is None:
                 STOP.wait(0.05)
                 continue
@@ -108,7 +117,7 @@ def run():
                 status, retry = response.status_code,response.headers.get("retry-after")
             except httpx.RequestError:
                 status, retry = 0,None
-            finish(job,status,retry,time.time())
+            finish(job,status,retry)
 
 
 if __name__=="__main__":

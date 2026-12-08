@@ -88,3 +88,26 @@ class DeliveryTests(unittest.TestCase):
             tenants.append(j["tenant"])
             worker.finish(j,200,None,100)
         self.assertEqual(tenants.count("A"),30)
+
+    def test_busy_tenant_leaves_capacity_for_peer(self):
+        ids = [self.send(i, part=str(i)) for i in range(8)]
+        import time
+        now = time.time()
+        for _ in range(7):
+            self.assertEqual(worker.claim(now)["tenant"], "A")
+        self.assertIsNone(worker.claim(now))
+        self.assertEqual(api.explain(ids[-1])["reason"], "tenant_concurrency_limit")
+        self.send(1, "B")
+        self.assertEqual(worker.claim(now)["tenant"], "B")
+
+    def test_latency_window_and_unfinished_counts(self):
+        self.send(1)
+        self.send(2)
+        import time
+        now = time.time()
+        worker.finish(worker.claim(now), 200, None, now + 1)
+        a, b = api.latency()["tenants"]
+        self.assertEqual((a["samples"], a["pending"], a["dead"]), (1, 1, 0))
+        self.assertGreaterEqual(a["p95_s"], 1)
+        self.assertEqual(a["p50_s"], a["p95_s"])
+        self.assertIsNone(b["p95_s"])

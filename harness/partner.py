@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import os
-import random
 import sqlite3
 import time
 from pathlib import Path
@@ -20,6 +19,7 @@ def connection():
                endpoint TEXT,tenant TEXT,part TEXT,seq INTEGER, at REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS calls(n INTEGER PRIMARY KEY,ep TEXT,id TEXT,status INTEGER,at REAL)")
     db.execute("CREATE INDEX IF NOT EXISTS call_id ON calls(id)")
+    db.execute("CREATE TABLE IF NOT EXISTS signatures(id TEXT, versions TEXT)")
     return db
 
 
@@ -33,10 +33,11 @@ def receipts(after:int=0, tenant:str=""):
 @app.post("/hooks/{mode}")
 async def receive(mode:str, request:Request):
     body=await request.body()
-    keys=json.loads(Path(os.environ["SIGNING_KEYS_FILE"]).read_text())
+    keys=json.loads(Path(os.environ.get("VERIFY_KEYS_FILE") or os.environ["SIGNING_KEYS_FILE"]).read_text())
     supplied=dict(item.split("=",1) for item in request.headers.get("x-signature","").split(",") if "=" in item)
-    if not any(hmac.compare_digest(supplied.get(k,""), hmac.new(v.encode(),body,hashlib.sha256).hexdigest())
-               for k,v in keys.items()):
+    verified = {k for k, v in keys.items() if hmac.compare_digest(
+        supplied.get(k, ""), hmac.new(v.encode(), body, hashlib.sha256).hexdigest())}
+    if not verified or verified != supplied.keys():
         raise HTTPException(401,"invalid signature")
     event=json.loads(body)
     if mode=="slow":
@@ -46,9 +47,18 @@ async def receive(mode:str, request:Request):
         status=200
         if mode=="limited" and first:
             status=429
-        elif mode=="flap" and random.random()<0.4:
+        elif mode=="pause" and first and event["payload"].get("event")=="paid":
+            status=429
+        elif mode=="breaker" and db.execute("SELECT count(*) FROM calls WHERE ep='breaker'").fetchone()[0] < 5:
+            status=503
+        elif mode=="poison" and event["payload"].get("event")=="first" and db.execute(
+            "SELECT count(*) FROM calls WHERE id=?", (event["delivery_id"],)).fetchone()[0] < 2:
+            status=503
+        elif mode=="flap" and first:
             status=500
         db.execute("INSERT INTO calls(ep,id,status,at) VALUES(?,?,?,?)",(mode,event["delivery_id"],status,time.time()))
+        if mode=="rotate":
+            db.execute("INSERT INTO signatures VALUES(?,?)", (event["delivery_id"], ",".join(sorted(verified))))
         if status==200:
             db.execute("INSERT OR IGNORE INTO receipts(id,endpoint,tenant,part,seq,at) VALUES(?,?,?,?,?,?)",
                 (event["delivery_id"],mode,event["tenant"],event["partition_key"],event["sequence"],time.time()))

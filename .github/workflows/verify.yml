@@ -1,0 +1,59 @@
+name: Verify delivery platform
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      control:
+        description: Gate demonstration
+        required: true
+        type: choice
+        default: normal
+        options: [normal, failing-test, critical-image]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DELIVERY_IMAGE: aptos-delivery:${{ github.sha }}
+      CONTROL: ${{ inputs.control || 'normal' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Insert deliberate test failure for manual control
+        if: env.CONTROL == 'failing-test'
+        run: |
+          cat > tests/test_manual_control.py <<'PY'
+          import unittest
+          class GateControl(unittest.TestCase):
+              def test_gate(self):
+                  self.fail("Intentional manual test-gate control")
+          PY
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build candidate
+        run: docker build -t "$DELIVERY_IMAGE" .
+      - name: Add vulnerable dependency to disposable scan control
+        if: env.CONTROL == 'critical-image'
+        run: |
+          docker build -t "$DELIVERY_IMAGE" - <<EOF
+          FROM $DELIVERY_IMAGE
+          RUN pip install --no-deps --target=/opt/scan-control Django==2.2.3
+          EOF
+      - name: Block critical image findings
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e \
+            image --scanners vuln --severity CRITICAL --exit-code 1 --no-progress "$DELIVERY_IMAGE"
+      - name: Deploy scanned image to isolated Compose stack
+        run: docker compose up -d --wait --no-build --pull never
+      - name: Reconcile rolling replacement
+        run: python -m harness.rolling
+      - name: Stop ephemeral stack
+        if: always()
+        run: docker compose down -v

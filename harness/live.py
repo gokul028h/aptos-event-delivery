@@ -1,93 +1,118 @@
-"""Run actual HTTP ingress, receiver and two worker processes on an isolated database."""
-from contextlib import closing
+"""Black-box crash, retry, endpoint-control, rotation and replay checks."""
 import json
-import os
-import socket
-import subprocess
-import sys
-import tempfile
+import sqlite3
 import time
-import uuid
-from pathlib import Path
+from contextlib import closing
 
-import httpx
-
-
-def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1",0))
-        return s.getsockname()[1]
+from harness.stack import stack, until
 
 
-def until(read, predicate, timeout=65):
-    deadline=time.monotonic()+timeout
-    while time.monotonic()<deadline:
-        try:
-            value=read()
-            if predicate(value):
-                return value
-        except httpx.TransportError:
-            pass
-        time.sleep(.05)
-    raise AssertionError("timed out waiting for "+str(read))
+def reconciled(run, tenant, accepted):
+    rows = until(lambda: run.receipts(tenant), lambda rows: len(rows) >= len(accepted), 120)
+    assert {r["id"] for r in rows} == set(accepted) and len(rows) == len(accepted)
+    previous = {}
+    for row in rows:
+        key = (row["endpoint"], row["part"])
+        assert row["seq"] > previous.get(key, 0), (key, row)
+        previous[key] = row["seq"]
+    for delivery in accepted:
+        until(lambda: run.explain(delivery)["state"], lambda state: state == "done")
+    return rows
 
 
-def main():
-    from app import db
-    from harness.flood import measure
-    with tempfile.TemporaryDirectory() as directory, httpx.Client(trust_env=False) as client:
-        api_port, partner_port=port(),port()
-        api=f"http://127.0.0.1:{api_port}"
-        receiver=f"http://127.0.0.1:{partner_port}"
-        config={t:{"weight":w,"endpoints":[["healthy",receiver+"/hooks/healthy",500]]} for t,w in [("A",3),("B",1)]}
-        config["chaos"]={"weight":1,"endpoints":[["crash",receiver+"/hooks/crash",100]]}
-        config["mixed"]={"weight":1,"endpoints":[[m,receiver+"/hooks/"+m,100] for m in ["healthy","flap","limited","slow"]]}
-        db.PATH=directory+"/events.db"
-        env=dict(os.environ,LEDGER_DB=db.PATH,RECEIPT_DB=directory+"/partner.db",SUBSCRIPTIONS=json.dumps(config),
-                 SIGNING_KEYS_FILE=str(Path("config/signing.json").resolve()))
-        procs=[]
-        def launch(*args):
-            p=subprocess.Popen([sys.executable,"-m",*args],env=env,stdout=subprocess.DEVNULL)
-            procs.append(p)
-            return p
-        def send(tenant,i):
-            r=client.post(api+"/events",json={"tenant":tenant,"event_id":str(i),"partition_key":"order","payload":{"i":i}})
-            r.raise_for_status()
-            return r.json()["deliveries"]
-        def receipts(tenant):
-            return client.get(receiver+"/receipts",params={"tenant":tenant}).json()
-        try:
-            launch("uvicorn","app.api:app","--port",str(api_port))
-            launch("uvicorn","harness.partner:app","--port",str(partner_port))
-            until(lambda:client.get(api+"/health").status_code,lambda code:code==200)
-            until(lambda:receipts("chaos"),lambda rows:rows==[])
-            first=launch("app.worker")
-            expected=send("chaos",1)+send("chaos",2)
-            until(lambda:receipts("chaos"),lambda rows:len(rows)==1)
-            first.kill()
-            first.wait()
-            launch("app.worker")
-            launch("app.worker")
-            mixed=send("mixed",1)+send("mixed",2)
-            rows=until(lambda:receipts("chaos"),lambda rows:len(rows)==2)
-            assert [r["id"] for r in rows]==expected
-            import sqlite3
-            with closing(sqlite3.connect(env["RECEIPT_DB"])) as con:
-                duplicates=con.execute("SELECT count(*) FROM calls WHERE id=?",(expected[0],)).fetchone()[0]
-            assert duplicates>=2
-            rows=until(lambda:receipts("mixed"),lambda rows:len(rows)==len(mixed),100)
-            assert {r["id"] for r in rows}==set(mixed)
-            for ep in {r["endpoint"] for r in rows}:
-                seq=[r["seq"] for r in rows if r["endpoint"]==ep]
-                assert seq==sorted(seq)
-            print("Crash after receipt: same ID retried; 2 ordered distinct effects. Mixed endpoints: 8 ordered receipts.",flush=True)
-            measure(100000,api,receiver)
-        finally:
-            for proc in reversed(procs):
-                if proc.poll() is None:
-                    proc.terminate()
-                proc.wait()
+def crash_and_mixed():
+    with stack({"chaos": (1, [("crash", 100)]),
+                "mixed": (1, [(m, 100) for m in ["healthy", "slow", "flap", "limited"]])}) as run:
+        first = run.launch("app.worker")
+        ids = run.send("chaos", 1) + run.send("chaos", 2)
+        until(lambda: run.receipts("chaos"), lambda rows: len(rows) == 1)
+        assert run.explain(ids[0])["reason"] == "attempt_in_progress"
+        first.kill()
+        first.wait()
+        run.workers()
+        mixed = run.send("mixed", 1) + run.send("mixed", 2)
+        reconciled(run, "chaos", ids)
+        reconciled(run, "mixed", mixed)
+        with closing(sqlite3.connect(run.receipt_db)) as conn:
+            attempts = conn.execute("SELECT count(*) FROM calls WHERE id=?", (ids[0],)).fetchone()[0]
+            limited = conn.execute("SELECT status,at FROM calls WHERE ep='limited' ORDER BY n").fetchall()
+        assert attempts >= 2
+        assert [s for s, _ in limited] == [429, 200, 429, 200]
+        pauses = [limited[i + 1][1] - limited[i][1] for i in (0, 2)]
+        assert min(pauses) >= 30
+        print(json.dumps(dict(test="crash_and_mixed", crash_attempts=attempts, crash_effects=2,
+                              ordered_mixed=8, retry_after_gaps_s=pauses)), flush=True)
 
 
-if __name__=="__main__":
-    main()
+def controls():
+    with stack({"demo": (1, [("healthy", 100), ("pause", 100)]),
+                "dlq": (1, [("poison", 100)]), "circuit": (1, [("breaker", 100)]),
+                "keys": (1, [("rotate", 100)]), "meter": (1, [("meter", 1)])}, limit=2) as run:
+        # A larger attempt budget for the breaker is unnecessary with distinct heads.
+        run.workers()
+        paid = run.send("demo", "paid", "order-42")
+        shipped = run.send("demo", "shipped", "order-42")
+        until(lambda: run.receipts("demo"), lambda rows: len(rows) == 2)
+        blocked = until(lambda: run.explain(shipped[1]), lambda e: e.get("head", {}).get("last_status") == 429)
+        assert blocked["reason"] == "earlier_delivery_pending" and blocked["head"]["id"] == paid[1]
+        assert blocked["head"]["reason"] == "endpoint_retry_after" and blocked["controls"]["endpoint_retry_after"] > time.time()
+        assert run.explain(shipped[0])["reason"] == "acknowledged"
+        circuit = [run.send("circuit", i, str(i))[0] for i in range(9)]
+        def breaker():
+            data = run.client.get(run.api + "/metrics").json()
+            return next(e for e in data["endpoints"] if e["id"] == "circuit/breaker")
+        opened = until(breaker, lambda ep: ep["opened"] > time.time())["opened"]
+        replay = run.send("dlq", "first") + run.send("dlq", "second")
+        until(lambda: run.explain(replay[0])["state"], lambda s: s == "dead")
+        replay += run.send("dlq", "third")
+        assert all(run.explain(i)["state"] == "dead" for i in replay)
+        response = run.client.post(f"{run.api}/deliveries/{replay[-1]}/replay")
+        response.raise_for_status()
+        assert response.json()["restored"] == 3
+        reconciled(run, "dlq", replay)
+        versions = []
+        for stage in [["v1"], ["v1", "v2"], ["v2"]]:
+            run.rotate({k: run.keys[k] for k in stage})
+            delivery = run.send("keys", "-".join(stage))[0]
+            until(lambda: run.explain(delivery)["state"], lambda s: s == "done")
+            with closing(sqlite3.connect(run.receipt_db)) as conn:
+                seen = conn.execute("SELECT versions FROM signatures WHERE id=?", (delivery,)).fetchone()[0]
+            assert seen.split(",") == stage
+            versions.append(seen)
+        meter = [run.send("meter", i, str(i))[0] for i in range(4)]
+        metered = reconciled(run, "meter", meter)
+        gaps = [b["at"] - a["at"] for a, b in zip(metered, metered[1:])]
+        assert min(gaps) > .90, gaps
+        reconciled(run, "demo", paid + shipped)
+        reconciled(run, "circuit", circuit)
+        assert breaker()["opened"] == 0
+        with closing(sqlite3.connect(run.receipt_db)) as conn:
+            calls = conn.execute("SELECT status,at FROM calls WHERE ep='breaker' ORDER BY n").fetchall()
+        # Already dispatched requests may finish during cooldown. Every failed head retries after it.
+        for delivery in circuit:
+            with closing(sqlite3.connect(run.receipt_db)) as conn:
+                times = conn.execute("SELECT status,at FROM calls WHERE id=? ORDER BY n", (delivery,)).fetchall()
+            if times[0][0] == 503:
+                assert times[-1][1] >= opened
+        print(json.dumps(dict(test="controls", blocked=blocked, after=run.explain(shipped[1]), replay=len(replay),
+                              key_stages=versions, rate_gaps_s=gaps, circuit_until=opened, circuit_calls=calls)), flush=True)
+
+
+def slow_isolation():
+    with stack({"slow": (1, [("slow", 500)]), "fast": (1, [("healthy", 500)])}) as run:
+        slow = [run.send("slow", i, str(i))[0] for i in range(12)]
+        run.workers()
+        until(lambda: sum(run.explain(i)["reason"] == "attempt_in_progress" for i in slow), lambda n: n == 7)
+        start = time.time()
+        delivery = run.send("fast", 1)
+        rows = reconciled(run, "fast", delivery)
+        elapsed = rows[0]["at"] - start
+        assert elapsed < 2
+        reconciled(run, "slow", slow)
+        print(json.dumps(dict(test="slow_isolation", slow_claims=7, fast_latency_s=elapsed)), flush=True)
+
+
+if __name__ == "__main__":
+    crash_and_mixed()
+    controls()
+    slow_isolation()

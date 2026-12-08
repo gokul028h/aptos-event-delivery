@@ -4,21 +4,43 @@ import os
 import sqlite3
 import time
 import uuid
+import threading
 from contextlib import contextmanager
 
 PATH = os.environ.get("LEDGER_DB", "events.db")
 
 
+# A worker thread reuses its connection so the last close does not checkpoint
+# the WAL between dispatches. API transactions retain their scoped lifetime.
+_worker = threading.local()
+MAX_TENANT_CLAIMS = 7
+
+
+@contextmanager
+def worker_connection():
+    with closing(sqlite3.connect(PATH, timeout=30, isolation_level=None)) as db:
+        db.row_factory = sqlite3.Row
+        _worker.db = db
+        try:
+            yield
+        finally:
+            del _worker.db
+
+
 @contextmanager
 def transaction(write=False):
-    db = sqlite3.connect(PATH, timeout=30, isolation_level=None)
+    cached = getattr(_worker, "db", None)
+    db = cached or sqlite3.connect(PATH, timeout=30, isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield db
         db.commit()
     finally:
-        db.close()
+        if db.in_transaction:
+            db.rollback()
+        if cached is None:
+            db.close()
 
 
 def init():
@@ -37,7 +59,10 @@ def init():
           owner TEXT DEFAULT '', status INTEGER, finished REAL);
         CREATE UNIQUE INDEX IF NOT EXISTS stream_head ON jobs(ep,part) WHERE head=1;
         CREATE INDEX IF NOT EXISTS successors ON jobs(ep,part,seq);
-        CREATE INDEX IF NOT EXISTS ready ON jobs(tenant, state, due) WHERE head=1;
+        CREATE INDEX IF NOT EXISTS ready_heads ON jobs(tenant, state, due, seq) WHERE head=1;
+        CREATE INDEX IF NOT EXISTS state_counts ON jobs(tenant,state);
+        CREATE INDEX IF NOT EXISTS recent_done ON jobs(tenant,finished DESC) WHERE state='done';
+        CREATE INDEX IF NOT EXISTS active_claims ON jobs(tenant,due) WHERE owner!='';
         CREATE INDEX IF NOT EXISTS event_jobs ON jobs(seq);
         CREATE TABLE IF NOT EXISTS faults(ep TEXT, at REAL);
         CREATE INDEX IF NOT EXISTS fault_window ON faults(ep,at);

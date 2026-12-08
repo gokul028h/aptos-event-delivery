@@ -1,5 +1,6 @@
+name: aptos-p4
 x-base: &base
-  build: .
+  image: ${DELIVERY_IMAGE:-aptos-delivery:local}
   init: true
   environment: &env
     LEDGER_DB: /data/events.db
@@ -10,7 +11,8 @@ x-base: &base
 services:
   api:
     <<: *base
-    ports: ["127.0.0.1:8000:8000"]
+    build: .
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     environment:
       <<: *env
       SUBSCRIPTIONS: '{"A":{"weight":3,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500]]},"B":{"weight":1,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500]]},"demo":{"weight":1,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500],["slow","http://partner:8001/hooks/slow",5],["flap","http://partner:8001/hooks/flap",50],["limited","http://partner:8001/hooks/limited",10]]}}'
@@ -32,7 +34,7 @@ services:
   partner:
     <<: *base
     command: ["uvicorn","harness.partner:app","--host","0.0.0.0","--port","8001"]
-    ports: ["127.0.0.1:8001:8001"]
+    ports: ["127.0.0.1:${PARTNER_PORT:-8001}:8001"]
     volumes:
       - receipts:/data
       - ./config:/keys:ro

@@ -1,3 +1,7 @@
+import math
+from pathlib import Path
+from fastapi.responses import FileResponse
+
 import json
 import os
 import time
@@ -5,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from app.db import init, ingest, transaction
+from app.db import MAX_TENANT_CLAIMS, init, ingest, transaction
 
 
 @asynccontextmanager
@@ -75,6 +79,10 @@ def explain(delivery_id: str):
         elif ep["probe"] and ep["probe"]!=head["id"] and db.execute(
             "SELECT 1 FROM jobs WHERE id=? AND owner!='' AND due>?",(ep["probe"],now)).fetchone():
             reason="half_open_probe_in_progress"
+        elif not controls and db.execute(
+            "SELECT count(*) FROM jobs WHERE tenant=? AND owner!='' AND due>?",
+            (job["tenant"], now)).fetchone()[0] >= MAX_TENANT_CLAIMS:
+            reason="tenant_concurrency_limit"
         else:
             reason=max(controls,key=controls.get) if controls else "eligible_for_worker"
         return dict(result,reason=reason if head["id"]==delivery_id else "earlier_delivery_pending",
@@ -103,3 +111,27 @@ def metrics():
                                GROUP BY j.tenant,j.state""")
         return {"queues":[dict(r) for r in queues],"endpoints":[dict(r) for r in db.execute(
             "SELECT id,pause,opened,probe FROM endpoints")]}
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    return FileResponse(Path(__file__).with_name("dashboard.html"), media_type="text/html")
+
+
+@app.get("/metrics/latency")
+def latency():
+    rows = []
+    with transaction() as db:
+        observed = time.time()
+        for tenant, in db.execute("SELECT id FROM tenants ORDER BY id"):
+            counts = dict(db.execute(
+                "SELECT state,count(*) FROM jobs WHERE tenant=? AND state IN ('dead','pending') GROUP BY state",
+                (tenant,)))
+            values = sorted(r[0] for r in db.execute("""
+                SELECT j.finished-e.accepted FROM jobs j JOIN events e USING(seq)
+                WHERE j.tenant=? AND j.state='done' ORDER BY j.finished DESC LIMIT 500
+            """, (tenant,)))
+            n = len(values)
+            rows.append(dict(tenant=tenant, samples=n, pending=counts.get("pending", 0),
+                             dead=counts.get("dead", 0), p50_s=values[(n-1)//2] if n else None,
+                             p95_s=values[math.ceil(.95*n)-1] if n else None))
+    return {"observed_at": observed, "tenants": rows}

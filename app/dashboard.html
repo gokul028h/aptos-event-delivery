@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tenant delivery latency</title>
+<style>
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;color:#182e33;background:#f4f6f2}
+body{max-width:960px;margin:7vh auto;padding:0 24px}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.05;letter-spacing:-.045em;margin-bottom:12px}
+p{color:#476267}header{border-bottom:3px solid #14725e;padding-bottom:18px}
+section{overflow-x:auto;background:white;border:1px solid #cfdbd8;border-radius:8px;margin-top:28px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:14px;text-align:right;border-bottom:1px solid #dce4df;white-space:nowrap}th:first-child,td:first-child{text-align:left}thead{background:#e0ede7}caption{text-align:left;padding:16px;font-weight:650}footer{font-size:.9rem;color:#53676b;margin-top:12px}
+</style></head><body>
+<header><h1>Tenant delivery latency</h1><p>Time from acceptance to recorded acknowledgement for each tenant’s latest 500 completed deliveries.</p></header>
+<section><table><caption>Delivery time and queue depth</caption><thead><tr><th>Tenant</th><th>Samples</th><th>Median</th><th>p95</th><th>Pending</th><th>In DLQ</th></tr></thead><tbody id="rows"></tbody></table></section>
+<footer id="status" role="status">Loading measurements…</footer>
+<script>
+const rows=document.getElementById('rows'), statusLine=document.getElementById('status');
+const seconds=n=>n===null?'—':n.toFixed(3)+' s';
+async function refresh(){
+ try{
+  const response=await fetch('/metrics/latency',{cache:'no-store'});
+  if(!response.ok)throw new Error(response.status);
+  const data=await response.json();
+  rows.replaceChildren(...data.tenants.map(t=>{
+   const row=document.createElement('tr');
+   for(const value of [t.tenant,t.samples,seconds(t.p50_s),seconds(t.p95_s),t.pending,t.dead]){
+    const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+   }return row;
+  }));
+  statusLine.textContent='Updated '+new Date(data.observed_at*1000).toLocaleTimeString()+' · refreshes every 5 seconds';
+ }catch(error){statusLine.textContent='Could not refresh delivery metrics. Retrying in 5 seconds.'}
+ setTimeout(refresh,5000);
+}refresh();
+</script></body></html>
