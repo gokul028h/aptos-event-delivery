@@ -71,7 +71,7 @@ The API bootstraps tenants, weights, endpoint URLs and rates from `SUBSCRIPTIONS
 
 Workers read the mounted `config/signing.json` at send time. Its values are public test fixtures. To rotate, distribute the new verifier key, atomically replace the signing file with old and new versions, allow in-flight requests to settle, then remove the old version. The live check gives the receiver a separate verification file and independently validates every advertised digest over the raw request bytes.
 
-The private repository's [verification workflow](.github/workflows/verify.yml) runs unit, live and fairness tests, builds a candidate image, checks it with Trivy, and deploys that same image to an ephemeral Compose environment for the rollout check. A test failure, scanner failure or CRITICAL finding blocks deployment. Manual `failing-test` and `critical-image` controls exercise both failure paths. The latter scans a disposable image with a known vulnerable dependency. The workflow uses read-only repository permissions.
+The repository's [verification workflow](.github/workflows/verify.yml) runs unit, live and fairness tests, builds a candidate image, checks it with Trivy, and deploys that same image to an ephemeral Compose environment for the rollout check. A test failure, scanner failure or CRITICAL finding blocks deployment. Manual `failing-test` and `critical-image` controls exercise both failure paths. The latter scans a disposable image with a known vulnerable dependency. The workflow uses read-only repository permissions.
 
 ## Known limits and another week
 
@@ -85,10 +85,22 @@ The submission ZIP also contains `history.bundle`. To inspect the private commit
 
 ## Interactive operator dashboard
 
-Open http://localhost:8000/ or /monitor. The dashboard polls /monitor/data every two seconds and charts actual accepted events and acknowledged deliveries in ten-second buckets. Choose the demo tenant and click the paid/shipped demo button. Inspect a limited-partner shipment to see its earlier payment and pause deadline, then watch acknowledgement after recovery.
+Open [the dashboard](http://localhost:8000/) or [the monitor](http://localhost:8000/monitor). The dashboard polls /monitor/data every two seconds and charts actual accepted events and acknowledged deliveries in time buckets for the selected range. Choose the demo tenant and click the paid/shipped demo button. Inspect a limited-partner shipment to see its earlier payment and pause deadline, then watch acknowledgement after recovery.
 
 Publish event accepts a JSON object. Inspect opens a live explanation. Replay is available for quarantined deliveries and restores the stream in order. The light/dark setting persists in your browser. Empty chart windows mean no recent activity. Connection failures show a retry status with the last observed values retained.
 
 AUTHOR_NAME and AUTHOR_EMAIL configure attribution. The local demonstration assumes trusted operator access.
 
 Every automatic claim consumes an attempt, including a lease that expires with an unknown remote outcome. Exhaustion clears ownership and quarantines the stream. Ordered replay starts a fresh attempt budget with the original IDs. A partner that already applied the head must deduplicate its replay.
+
+## Hardening verification
+
+Run `python -m unittest discover -s tests -v`, `python -m harness.live`, and `python -m harness.flood` from this directory. To profile contention, run `python -m harness.topology --replicas 1` and `python -m harness.topology --replicas 2 --slow-tenants 2`.
+
+For rolling verification, set `TRACE_WORKER_CLAIMS=1` before starting Compose. In PowerShell, run `$env:TRACE_WORKER_CLAIMS='1'`, then `docker compose up -d --build --wait`, then `python -m harness.rolling`. The trace logs claim IDs and the drain marker for this disposable verification stack.
+
+Deploy verifier trust in the new key, enable both signer versions, allow existing requests to drain, then use only the new signer and retire old verifier trust. A partner that trusts either signer version can accept valid overlap requests.
+
+See [hardening verification](evidence/hardening.md) for the starting revision and publishing status.
+
+Set `SLOW_ENDPOINTS` to a JSON array of tenant-qualified endpoint IDs. One thread per worker skips these endpoints, keeping capacity for other endpoints when several known slow partners are active. This depends on correct classification.
