@@ -1,0 +1,64 @@
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+
+PATH = os.environ.get("LEDGER_DB", "events.db")
+
+
+@contextmanager
+def transaction(write=False):
+    db = sqlite3.connect(PATH, timeout=30, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        yield db
+        db.commit()
+    finally:
+        db.close()
+
+
+def init():
+    with sqlite3.connect(PATH, timeout=30) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, weight INTEGER NOT NULL, pass REAL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS endpoints(
+          id TEXT PRIMARY KEY, tenant TEXT NOT NULL, url TEXT NOT NULL, rate REAL NOT NULL,
+          tokens REAL NOT NULL, refill REAL DEFAULT 0, pause REAL DEFAULT 0,
+          failures INTEGER DEFAULT 0, opened REAL DEFAULT 0, probe TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, tenant TEXT, producer TEXT,
+          part TEXT, payload TEXT, accepted REAL, UNIQUE(tenant,producer));
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, seq INTEGER, tenant TEXT, ep TEXT,
+          part TEXT, head INTEGER, state TEXT, attempts INTEGER DEFAULT 0, due REAL DEFAULT 0,
+          owner TEXT DEFAULT '', status INTEGER, finished REAL);
+        CREATE UNIQUE INDEX IF NOT EXISTS stream_head ON jobs(ep,part) WHERE head=1;
+        CREATE INDEX IF NOT EXISTS successors ON jobs(ep,part,seq);
+        CREATE INDEX IF NOT EXISTS ready ON jobs(tenant, state, due) WHERE head=1;
+        CREATE INDEX IF NOT EXISTS event_jobs ON jobs(seq);
+        CREATE TABLE IF NOT EXISTS faults(ep TEXT, at REAL);
+        CREATE INDEX IF NOT EXISTS fault_window ON faults(ep,at);
+        """)
+
+
+def ingest(tenant, producer, part, payload):
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    with transaction(True) as db:
+        event = db.execute("SELECT * FROM events WHERE tenant=? AND producer=?", (tenant,producer)).fetchone()
+        if event:
+            if (part,encoded) != (event["part"],event["payload"]):
+                raise ValueError("event ID already used with different content")
+            seq = event["seq"]
+        else:
+            if not db.execute("SELECT 1 FROM tenants WHERE id=?", (tenant,)).fetchone():
+                raise KeyError(tenant)
+            seq = db.execute("INSERT INTO events(tenant,producer,part,payload,accepted) VALUES(?,?,?,?,?)",
+                             (tenant,producer,part,encoded,time.time())).lastrowid
+            for ep, in db.execute("SELECT id FROM endpoints WHERE tenant=?", (tenant,)):
+                head = db.execute("SELECT state FROM jobs WHERE ep=? AND part=? AND head=1",(ep,part)).fetchone()
+                state = "dead" if head and head[0]=="dead" else "pending"
+                db.execute("INSERT INTO jobs(id,seq,tenant,ep,part,head,state) VALUES(?,?,?,?,?,?,?)",
+                           (uuid.uuid4().hex,seq,tenant,ep,part,int(head is None),state))
+        return {"sequence":seq,"deliveries":[r[0] for r in db.execute("SELECT id FROM jobs WHERE seq=? ORDER BY ep",(seq,))]}
