@@ -1,3 +1,4 @@
+from contextlib import closing
 import asyncio
 import hashlib
 import hmac
@@ -18,14 +19,15 @@ def connection():
     db.execute("""CREATE TABLE IF NOT EXISTS receipts(n INTEGER PRIMARY KEY,id TEXT UNIQUE,
                endpoint TEXT,tenant TEXT,part TEXT,seq INTEGER, at REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS calls(n INTEGER PRIMARY KEY,ep TEXT,id TEXT,status INTEGER,at REAL)")
+    db.execute("CREATE INDEX IF NOT EXISTS call_id ON calls(id)")
     return db
 
 
 @app.get("/receipts")
-def receipts(after:int=0):
-    with connection() as db:
+def receipts(after:int=0, tenant:str=""):
+    with closing(connection()) as db, db:
         db.row_factory=sqlite3.Row
-        return [dict(r) for r in db.execute("SELECT * FROM receipts WHERE n>? ORDER BY n LIMIT 5000",(after,))]
+        return [dict(r) for r in db.execute("SELECT * FROM receipts WHERE n>? AND (?='' OR tenant=?) ORDER BY n LIMIT 5000",(after,tenant,tenant))]
 
 
 @app.post("/hooks/{mode}")
@@ -39,7 +41,7 @@ async def receive(mode:str, request:Request):
     event=json.loads(body)
     if mode=="slow":
         await asyncio.sleep(10)
-    with connection() as db:
+    with closing(connection()) as db, db:
         first=not db.execute("SELECT 1 FROM calls WHERE id=? LIMIT 1",(event["delivery_id"],)).fetchone()
         status=200
         if mode=="limited" and first:
@@ -50,4 +52,6 @@ async def receive(mode:str, request:Request):
         if status==200:
             db.execute("INSERT OR IGNORE INTO receipts(id,endpoint,tenant,part,seq,at) VALUES(?,?,?,?,?,?)",
                 (event["delivery_id"],mode,event["tenant"],event["partition_key"],event["sequence"],time.time()))
+    if mode=="crash" and first:
+        await asyncio.sleep(10)
     return Response(status_code=status,headers={"Retry-After":"30"} if status==429 else {})

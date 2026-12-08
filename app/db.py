@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -21,7 +22,7 @@ def transaction(write=False):
 
 
 def init():
-    with sqlite3.connect(PATH, timeout=30) as db:
+    with closing(sqlite3.connect(PATH, timeout=30)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
         CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, weight INTEGER NOT NULL, pass REAL DEFAULT 0);
@@ -52,13 +53,18 @@ def ingest(tenant, producer, part, payload):
                 raise ValueError("event ID already used with different content")
             seq = event["seq"]
         else:
-            if not db.execute("SELECT 1 FROM tenants WHERE id=?", (tenant,)).fetchone():
-                raise KeyError(tenant)
-            seq = db.execute("INSERT INTO events(tenant,producer,part,payload,accepted) VALUES(?,?,?,?,?)",
-                             (tenant,producer,part,encoded,time.time())).lastrowid
-            for ep, in db.execute("SELECT id FROM endpoints WHERE tenant=?", (tenant,)):
-                head = db.execute("SELECT state FROM jobs WHERE ep=? AND part=? AND head=1",(ep,part)).fetchone()
-                state = "dead" if head and head[0]=="dead" else "pending"
-                db.execute("INSERT INTO jobs(id,seq,tenant,ep,part,head,state) VALUES(?,?,?,?,?,?,?)",
-                           (uuid.uuid4().hex,seq,tenant,ep,part,int(head is None),state))
+            seq = insert_event(db,tenant,producer,part,encoded)
         return {"sequence":seq,"deliveries":[r[0] for r in db.execute("SELECT id FROM jobs WHERE seq=? ORDER BY ep",(seq,))]}
+
+
+def insert_event(db,tenant,producer,part,encoded):
+    if not db.execute("SELECT 1 FROM tenants WHERE id=?", (tenant,)).fetchone():
+        raise KeyError(tenant)
+    seq = db.execute("INSERT INTO events(tenant,producer,part,payload,accepted) VALUES(?,?,?,?,?)",
+                     (tenant,producer,part,encoded,time.time())).lastrowid
+    for ep, in db.execute("SELECT id FROM endpoints WHERE tenant=?", (tenant,)):
+        head = db.execute("SELECT state FROM jobs WHERE ep=? AND part=? AND head=1",(ep,part)).fetchone()
+        state = "dead" if head and head[0]=="dead" else "pending"
+        db.execute("INSERT INTO jobs(id,seq,tenant,ep,part,head,state) VALUES(?,?,?,?,?,?,?)",
+                   (uuid.uuid4().hex,seq,tenant,ep,part,int(head is None),state))
+    return seq
