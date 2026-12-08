@@ -16,6 +16,7 @@ from app.db import MAX_TENANT_CLAIMS, init, transaction, worker_connection
 LEASE = 45
 LIMIT = int(os.environ.get("MAX_ATTEMPTS", 8))
 STOP = threading.Event()
+WORKER_ID = uuid.uuid4().hex
 
 
 def signatures(body):
@@ -41,7 +42,7 @@ def quarantine(db, job):
                (job["ep"], job["part"], job["seq"]))
 
 
-def claim(now=None):
+def claim(now=None, worker_id=None):
     with transaction(True) as db:
         if now is None:
             now = time.time()
@@ -58,8 +59,11 @@ def claim(now=None):
             SELECT t.*, max(t.pass, s.floor) AS position FROM tenants t CROSS JOIN scheduler s WHERE (
                 SELECT count(*) FROM jobs j
                 WHERE j.tenant=t.id AND j.owner!='' AND j.due>?
-            ) < ? ORDER BY position,t.id
-        """, (now, MAX_TENANT_CLAIMS)).fetchall()
+            ) < ? AND (? IS NULL OR (
+                SELECT count(*) FROM jobs j WHERE j.tenant=t.id AND j.owner!=''
+                    AND j.due>? AND instr(j.owner, ?) = 1
+            ) < 3) ORDER BY position,t.id
+        """, (now, MAX_TENANT_CLAIMS, worker_id, now, worker_id and worker_id + ":")).fetchall()
         for tenant in tenants:
             job = db.execute("""
               SELECT j.*, e.url,e.rate,e.tokens,e.refill,e.opened,e.probe,v.payload
@@ -73,7 +77,7 @@ def claim(now=None):
             """,(tenant["id"],now,now,now,now,now)).fetchone()
             if not job:
                 continue
-            token = uuid.uuid4().hex
+            token = (worker_id + ":" if worker_id else "") + uuid.uuid4().hex
             tokens = min(max(1,job["rate"]),job["tokens"]+(now-job["refill"])*job["rate"])
             db.execute("UPDATE endpoints SET tokens=?, refill=?, probe=? WHERE id=?",
                        (tokens-1,now,job["id"] if job["opened"] else "",job["ep"]))
@@ -121,7 +125,7 @@ def finish(job, status, retry_after, now=None):
 def run():
     with worker_connection(), httpx.Client(timeout=15, trust_env=False) as client:
         while not STOP.is_set():
-            job = claim()
+            job = claim(worker_id=WORKER_ID)
             if job is None:
                 STOP.wait(0.05)
                 continue

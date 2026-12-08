@@ -187,14 +187,14 @@ def slow_isolation():
     with stack({"slow": (1, [("slow", 500)]), "fast": (1, [("healthy", 500)])}) as run:
         slow = [run.send("slow", i, str(i))[0] for i in range(12)]
         run.workers()
-        until(lambda: sum(run.explain(i)["reason"] == "attempt_in_progress" for i in slow), lambda n: n == 7)
+        until(lambda: sum(run.explain(i)["reason"] == "attempt_in_progress" for i in slow), lambda n: n == 6)
         start = time.time()
         delivery = run.send("fast", 1)
         rows = reconciled(run, "fast", delivery)
         elapsed = rows[0]["at"] - start
         assert elapsed < 2
         reconciled(run, "slow", slow)
-        print(json.dumps(dict(test="slow_isolation", slow_claims=7, fast_latency_s=elapsed)), flush=True)
+        print(json.dumps(dict(test="slow_isolation", slow_claims=6, fast_latency_s=elapsed)), flush=True)
 
 
 if __name__ == "__main__":

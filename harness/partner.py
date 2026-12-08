@@ -61,7 +61,7 @@ async def receive(mode:str, request:Request):
     if not trusted:
         raise HTTPException(401,"invalid signature")
     event=json.loads(body)
-    if mode=="slow":
+    if mode=="slow" or mode.startswith("slow-"):
         await asyncio.sleep(10)
     # Async handlers share the event-loop thread. No await occurs in this transaction.
     with request.app.state.writer as db:
@@ -85,7 +85,7 @@ async def receive(mode:str, request:Request):
         if status==200:
             db.execute("INSERT OR IGNORE INTO receipts(id,endpoint,tenant,part,seq,at) VALUES(?,?,?,?,?,?)",
                 (event["delivery_id"],mode,event["tenant"],event["partition_key"],event["sequence"],time.time()))
-    if mode=="healthy" and first and event["payload"].get("_rollout_hold") is True:
+    if mode=="healthy" and first and event.get("payload", {}).get("_rollout_hold") is True:
         await asyncio.sleep(8)
     if mode=="crash" and first:
         await asyncio.sleep(10)
