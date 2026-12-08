@@ -37,7 +37,7 @@ function chart(series) {
  }
  ctx.fillStyle = css.getPropertyValue('--muted');
  ctx.fillText('5 minutes ago',40,222); ctx.fillText('Now',width-30,222);
- byId('chartSummary').textContent = series.reduce((s,p)=>s+p.accepted,0)+' events accepted · '+series.reduce((s,p)=>s+p.completed,0)+' deliveries acknowledged in this window';
+ byId('chartSummary').textContent = series.reduce((s,p)=>s+p.accepted,0)+' events accepted Â· '+series.reduce((s,p)=>s+p.completed,0)+' deliveries acknowledged in this window';
 }
 function options(select, tenants, all) {
  const old = select.value;
@@ -58,7 +58,7 @@ async function refresh() {
    const div=document.createElement('div');div.className='endpoint row';
    const name=document.createElement('span');name.textContent=ep.id;
    const status=document.createElement('span');status.className='muted';
-   status.textContent=ep.opened>data.observed_at?'Circuit open':ep.pause>data.observed_at?'Paused '+Math.ceil(ep.pause-data.observed_at)+'s':ep.probe?'Probe pending':'Available · '+ep.rate+'/s';
+   status.textContent=ep.opened>data.observed_at?'Circuit open':ep.pause>data.observed_at?'Paused '+Math.ceil(ep.pause-data.observed_at)+'s':ep.probe?'Probe pending':'Available Â· '+ep.rate+'/s';
    div.append(name,status);return div;
   }));
   byId('deliveries').replaceChildren(...data.deliveries.map(d=>{
@@ -72,14 +72,14 @@ async function refresh() {
   if(!data.deliveries.length) {const row=document.createElement('tr');const td=cell(row,'No events yet. Publish an event to start monitoring.');td.colSpan=6;byId('deliveries').append(row);}
   byId('latency').replaceChildren(...latency.tenants.map(t=>{
    const row=document.createElement('tr');
-   [t.tenant,t.samples,t.p50_s===null?'—':t.p50_s.toFixed(3)+' s',t.p95_s===null?'—':t.p95_s.toFixed(3)+' s',t.pending,t.dead].forEach(v=>cell(row,v));return row;
+   [t.tenant,t.samples,t.p50_s===null?'â€”':t.p50_s.toFixed(3)+' s',t.p95_s===null?'â€”':t.p95_s.toFixed(3)+' s',t.pending,t.dead].forEach(v=>cell(row,v));return row;
   }));
   byId('author').textContent=data.profile.name;
   byId('email').textContent=data.profile.email;
   byId('email').href='mailto:'+data.profile.email;
-  byId('connection').textContent='Live · updated '+new Date(data.observed_at*1000).toLocaleTimeString();
+  byId('connection').textContent='Live Â· updated '+new Date(data.observed_at*1000).toLocaleTimeString();
   if(selected) await inspect(selected);
- } catch(error) {byId('connection').textContent='Connection interrupted · retrying';}
+ } catch(error) {byId('connection').textContent='Connection interrupted Â· retrying';}
 }
 byId('filter').onchange=refresh;
 window.addEventListener('resize',()=>latest&&chart(latest.series));
@@ -113,7 +113,7 @@ byId('eventForm').onsubmit=event=>{
   const payload=JSON.parse(byId('payload').value);
   if(!payload||Array.isArray(payload)||typeof payload!=='object')throw new Error('Payload must be a JSON object.');
   const result=await publish(byId('tenant').value,byId('partition').value,payload);
-  byId('notice').textContent='Accepted sequence '+result.sequence+' · '+result.deliveries.length+' partner deliveries';
+  byId('notice').textContent='Accepted sequence '+result.sequence+' Â· '+result.deliveries.length+' partner deliveries';
   if(result.deliveries.length)await inspect(result.deliveries[0]);
  });
 };
