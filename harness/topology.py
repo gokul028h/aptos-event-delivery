@@ -22,6 +22,8 @@ def profile(replicas, slow_tenants):
             if tenant != healthy:
                 for i in range(3):
                     run.send(tenant, i, str(i))
+        run.env["SLOW_ENDPOINTS"] = json.dumps([f"{tenant}/{name}" for tenant, (_, endpoints) in config.items()
+                                                for name, _ in endpoints if name.startswith("slow-")])
         for _ in range(replicas):
             run.launch("app.worker")
         with closing(sqlite3.connect(run.db, timeout=30)) as db:

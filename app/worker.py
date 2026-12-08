@@ -17,6 +17,7 @@ LEASE = 45
 LIMIT = int(os.environ.get("MAX_ATTEMPTS", 8))
 STOP = threading.Event()
 WORKER_ID = uuid.uuid4().hex
+SLOW_ENDPOINTS = json.loads(os.getenv("SLOW_ENDPOINTS", "[]"))
 
 
 def signatures(body):
@@ -42,7 +43,7 @@ def quarantine(db, job):
                (job["ep"], job["part"], job["seq"]))
 
 
-def claim(now=None, worker_id=None):
+def claim(now=None, worker_id=None, excluded_endpoints=()):
     with transaction(True) as db:
         if now is None:
             now = time.time()
@@ -69,12 +70,13 @@ def claim(now=None, worker_id=None):
               SELECT j.*, e.url,e.rate,e.tokens,e.refill,e.opened,e.probe,v.payload
               FROM jobs j JOIN endpoints e ON e.id=j.ep JOIN events v ON v.seq=j.seq
               WHERE j.tenant=? AND j.head=1 AND j.state='pending' AND j.due<=?
+                AND e.id NOT IN (SELECT value FROM json_each(?))
                 AND e.pause<=? AND e.opened<=?
                 AND (e.probe='' OR NOT EXISTS
                   (SELECT 1 FROM jobs p WHERE p.id=e.probe AND p.due>? AND p.owner!=''))
                 AND min(max(1,e.rate),e.tokens+max(0,?-e.refill)*e.rate)>=1
               ORDER BY j.due,j.seq LIMIT 1
-            """,(tenant["id"],now,now,now,now,now)).fetchone()
+            """,(tenant["id"],now,json.dumps(excluded_endpoints),now,now,now,now)).fetchone()
             if not job:
                 continue
             token = (worker_id + ":" if worker_id else "") + uuid.uuid4().hex
@@ -122,10 +124,10 @@ def finish(job, status, retry_after, now=None):
             quarantine(db, job)
 
 
-def run():
+def run(protected=False):
     with worker_connection(), httpx.Client(timeout=15, trust_env=False) as client:
         while not STOP.is_set():
-            job = claim(worker_id=WORKER_ID)
+            job = claim(worker_id=WORKER_ID, excluded_endpoints=SLOW_ENDPOINTS if protected else ())
             if job is None:
                 STOP.wait(0.05)
                 continue
@@ -150,7 +152,7 @@ if __name__=="__main__":
         print("draining", flush=True)
 
     signal.signal(signal.SIGTERM, drain)
-    threads = [threading.Thread(target=run) for _ in range(4)]
+    threads = [threading.Thread(target=run, args=(slot == 0,)) for slot in range(4)]
     for thread in threads:
         thread.start()
     while not STOP.wait(1):

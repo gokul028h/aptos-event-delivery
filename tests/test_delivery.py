@@ -184,3 +184,9 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(worker.claim(100, worker_id="survivor"))
         self.send(50, "B")
         self.assertEqual(worker.claim(100, worker_id="survivor")["tenant"], "B")
+
+    def test_protected_dispatch_skips_configured_slow_endpoints(self):
+        self.send(1, "A")
+        self.send(1, "B")
+        self.assertEqual(worker.claim(100, excluded_endpoints=["A"])["tenant"], "B")
+        self.assertEqual(worker.claim(100)["tenant"], "A")

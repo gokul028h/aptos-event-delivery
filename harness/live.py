@@ -52,10 +52,10 @@ def flap_recovery():
                 "peer": (1, [("healthy", 100)])}) as run:
         with closing(sqlite3.connect(run.db)) as conn:
             conn.executescript("""
-                CREATE TABLE flap_claims(at REAL);
+                CREATE TABLE flap_claims(at REAL, opened REAL);
                 CREATE TRIGGER log_flap AFTER UPDATE OF owner ON jobs
                 WHEN NEW.ep='mixed/flap' AND NEW.owner!=''
-                BEGIN INSERT INTO flap_claims VALUES(NEW.due-45); END;
+                BEGIN INSERT INTO flap_claims SELECT NEW.due-45,opened FROM endpoints WHERE id=NEW.ep; END;
             """)
         accepted = [i for n in range(20) for i in run.send("mixed", n, str(n))]
         def circuit():
@@ -79,8 +79,10 @@ def flap_recovery():
         assert attempts[4][1] - attempts[0][1] <= 10
         assert sum(s == 500 for s, _ in attempts[:25]) == 10
         with closing(sqlite3.connect(run.db)) as conn:
-            claims = [row[0] for row in conn.execute("SELECT at FROM flap_claims")]
-        assert not any(deadline-30 < at < deadline for at in claims), claims
+            claims = conn.execute("SELECT at,opened FROM flap_claims").fetchall()
+        assert not any(deadline-30 < at < deadline for at, _ in claims), claims
+        probes = [at for at, opened in claims if opened == deadline]
+        assert len(probes) == 1 and probes[0] >= deadline, probes
         until(circuit, lambda e: e["opened"] == 0, 90)
         # Verify every queued flap delivery and compare receiver sequence within each key.
         flap_ids = set(accepted[::4])

@@ -27,6 +27,7 @@ services:
     command: ["python","-m","app.worker"]
     environment:
       <<: *env
+      SLOW_ENDPOINTS: '${SLOW_ENDPOINTS:-["demo/slow"]}'
       TRACE_WORKER_CLAIMS: "${TRACE_WORKER_CLAIMS:-0}"
     stop_grace_period: 25s
     restart: on-failure

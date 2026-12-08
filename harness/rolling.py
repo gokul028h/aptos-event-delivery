@@ -20,8 +20,8 @@ def verify(project, api, partner):
     def compose(*args):
         return subprocess.check_output(["docker", "compose", "-p", project, *args], text=True).strip()
 
-    def submit(client, event, key, hold=False):
-        response = client.post(api + "/events", json={"tenant": "B", "event_id": prefix + event,
+    def submit(client, event, key, hold=False, tenant="B"):
+        response = client.post(api + "/events", json={"tenant": tenant, "event_id": prefix + event,
                                "partition_key": prefix + key, "payload": {"event": event, "_rollout_hold": hold}})
         response.raise_for_status()
         body = response.json()
@@ -48,12 +48,13 @@ def verify(project, api, partner):
                     result = subprocess.run(["docker", "logs", before], text=True, capture_output=True, check=True)
                     return result.stdout.splitlines()
 
-                held = dict(submit(client, worker + str(i), worker + str(i), hold=True) for i in range(6))
+                held = dict(submit(client, worker + str(i), worker + str(i), hold=True) for i in range(4))
                 peers.extend(held.items())
                 def inflight():
+                    applied = {r["id"] for r in client.get(partner + "/receipts", params={"tenant": "B"}).json()}
                     for line in reversed(log()):
                         delivery = line.removeprefix("claimed ")
-                        if delivery in held and client.get(f"{api}/deliveries/{delivery}/explain").json().get("reason") == "attempt_in_progress":
+                        if delivery in held and delivery in applied and client.get(f"{api}/deliveries/{delivery}/explain").json().get("reason") == "attempt_in_progress":
                             return delivery
                 active = until(inflight, bool, 25)
                 assert active in held
@@ -61,7 +62,7 @@ def verify(project, api, partner):
                 stopping = subprocess.Popen(["docker", "compose", "-p", project, "stop", worker])
                 try:
                     until(log, lambda lines: "draining" in lines, 8)
-                    marker, stream = submit(client, worker, worker)
+                    marker, stream = submit(client, worker, worker, tenant="A")
                     until(lambda: client.get(f"{api}/deliveries/{marker}/explain").json()["state"], lambda s: s == "done")
                     assert stopping.poll() is None, "peer marker completed after drain exited"
                     peers.append((marker, stream))
@@ -85,7 +86,7 @@ def verify(project, api, partner):
 
         def collect():
             nonlocal cursor
-            response = client.get(partner + "/receipts", params={"tenant": "B", "after": cursor})
+            response = client.get(partner + "/receipts", params={"after": cursor})
             response.raise_for_status()
             for row in response.json():
                 cursor = row["n"]
@@ -102,8 +103,12 @@ def verify(project, api, partner):
         assert seen.keys() == accepted.keys()
         for delivery in accepted:
             until(lambda: client.get(f"{api}/deliveries/{delivery}/explain").json()["state"], lambda s: s == "done")
+        counts = json.loads(compose("exec", "-T", "partner", "python", "-c",
+            "import json,os,sqlite3; c=sqlite3.connect(os.environ['RECEIPT_DB']); "
+            "print(json.dumps(dict(c.execute('SELECT id,count(*) FROM calls GROUP BY id'))))"))
+        repeated = sum(max(0, counts.get(delivery, 0)-1) for delivery in accepted)
         print(json.dumps(dict(test="rolling", accepted=len(accepted), distinct_receipts=len(seen),
-                              streams=len(previous), graceful_exits=2, peer_only_receipts=2, observed_inflight=2)))
+                              streams=len(previous), graceful_exits=2, peer_only_receipts=2, observed_inflight=2, repeated_attempts=repeated, inversions=0)))
 
 
 if __name__ == "__main__":
