@@ -19,7 +19,9 @@ STOP = threading.Event()
 
 
 def signatures(body):
-    keys = json.loads(os.environ["SIGNING_KEYS"])
+    from pathlib import Path
+    path = os.environ.get("SIGNING_KEYS_FILE")
+    keys = json.loads(Path(path).read_text() if path else os.environ["SIGNING_KEYS"])
     return ",".join(k+"="+hmac.new(v.encode(), body, hashlib.sha256).hexdigest() for k,v in keys.items())
 
 
@@ -121,3 +123,4 @@ if __name__=="__main__":
             os._exit(1)
     for thread in threads:
         thread.join()
+

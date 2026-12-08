@@ -1,0 +1,41 @@
+x-base: &base
+  build: .
+  init: true
+  environment: &env
+    LEDGER_DB: /data/events.db
+    SIGNING_KEYS_FILE: /keys/signing.json
+  volumes:
+    - ledger:/data
+    - ./config:/keys:ro
+services:
+  api:
+    <<: *base
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      <<: *env
+      SUBSCRIPTIONS: '{"A":{"weight":3,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500]]},"B":{"weight":1,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500]]},"demo":{"weight":1,"endpoints":[["healthy","http://partner:8001/hooks/healthy",500],["slow","http://partner:8001/hooks/slow",5],["flap","http://partner:8001/hooks/flap",50],["limited","http://partner:8001/hooks/limited",10]]}}'
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+  worker1: &worker
+    <<: *base
+    command: ["python","-m","app.worker"]
+    stop_grace_period: 25s
+    restart: on-failure
+    depends_on:
+      api: {condition: service_healthy}
+      partner: {condition: service_started}
+  worker2:
+    <<: *worker
+  partner:
+    <<: *base
+    command: ["uvicorn","harness.partner:app","--host","0.0.0.0","--port","8001"]
+    ports: ["127.0.0.1:8001:8001"]
+    volumes:
+      - receipts:/data
+      - ./config:/keys:ro
+volumes:
+  ledger:
+  receipts:
