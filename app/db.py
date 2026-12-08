@@ -48,6 +48,8 @@ def init():
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript("""
         CREATE TABLE IF NOT EXISTS tenants(id TEXT PRIMARY KEY, weight INTEGER NOT NULL, pass REAL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS scheduler(id INTEGER PRIMARY KEY CHECK(id=1), floor REAL NOT NULL);
+        INSERT OR IGNORE INTO scheduler VALUES(1,0);
         CREATE TABLE IF NOT EXISTS endpoints(
           id TEXT PRIMARY KEY, tenant TEXT NOT NULL, url TEXT NOT NULL, rate REAL NOT NULL,
           tokens REAL NOT NULL, refill REAL DEFAULT 0, pause REAL DEFAULT 0,

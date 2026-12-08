@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 import asyncio
 import hashlib
 import hmac
@@ -9,23 +9,33 @@ import time
 from pathlib import Path
 from fastapi import FastAPI, Request, HTTPException, Response
 
-app = FastAPI()
 PATH = os.environ.get("RECEIPT_DB","/data/receipts.db")
 
 
-def connection():
-    db = sqlite3.connect(PATH)
+def initialize(db):
+    db.execute("PRAGMA journal_mode=WAL")
     db.execute("""CREATE TABLE IF NOT EXISTS receipts(n INTEGER PRIMARY KEY,id TEXT UNIQUE,
                endpoint TEXT,tenant TEXT,part TEXT,seq INTEGER, at REAL)""")
     db.execute("CREATE TABLE IF NOT EXISTS calls(n INTEGER PRIMARY KEY,ep TEXT,id TEXT,status INTEGER,at REAL)")
     db.execute("CREATE INDEX IF NOT EXISTS call_id ON calls(id)")
     db.execute("CREATE TABLE IF NOT EXISTS signatures(id TEXT, versions TEXT)")
-    return db
+    db.execute("CREATE INDEX IF NOT EXISTS tenant_receipts ON receipts(tenant,n)")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    with closing(sqlite3.connect(PATH, timeout=30)) as db:
+        initialize(db)
+        app.state.writer = db
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/receipts")
 def receipts(after:int=0, tenant:str=""):
-    with closing(connection()) as db, db:
+    with closing(sqlite3.connect(PATH, timeout=30)) as db:
         db.row_factory=sqlite3.Row
         return [dict(r) for r in db.execute("SELECT * FROM receipts WHERE n>? AND (?='' OR tenant=?) ORDER BY n LIMIT 5000",(after,tenant,tenant))]
 
@@ -42,7 +52,8 @@ async def receive(mode:str, request:Request):
     event=json.loads(body)
     if mode=="slow":
         await asyncio.sleep(10)
-    with closing(connection()) as db, db:
+    # Async handlers share the event-loop thread. No await occurs in this transaction.
+    with request.app.state.writer as db:
         first=not db.execute("SELECT 1 FROM calls WHERE id=? LIMIT 1",(event["delivery_id"],)).fetchone()
         status=200
         if mode=="limited" and first:

@@ -1,4 +1,5 @@
 """Load fixtures use the production insertion transaction. Probe events use HTTP."""
+import argparse
 import json
 import math
 import sqlite3
@@ -20,7 +21,35 @@ def seed(path, tenants, count):
                         insert_event(conn, tenant, f"{prefix}-{i}", f"key-{i % 100}", "{}")
 
 
-def noisy_neighbor():
+def reconcile_backlog(run, total, timeout):
+    def count():
+        with closing(sqlite3.connect(run.db)) as conn:
+            return conn.execute("SELECT count(*) FROM jobs WHERE state='done'").fetchone()[0]
+
+    deadline = time.monotonic() + timeout
+    while count() < total:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Only {count()} of {total} jobs acknowledged")
+        time.sleep(2)
+    with closing(sqlite3.connect(run.db)) as conn:
+        conn.execute("ATTACH DATABASE ? AS partner", (str(run.receipt_db),))
+        missing = conn.execute("""
+            SELECT count(*) FROM jobs j LEFT JOIN partner.receipts r ON r.id=j.id
+            WHERE r.id IS NULL OR r.seq!=j.seq OR r.part!=j.part OR r.tenant!=j.tenant
+        """).fetchone()[0]
+        receipts = conn.execute("SELECT count(*) FROM partner.receipts").fetchone()[0]
+        inversions = conn.execute("""
+            SELECT count(*) FROM (
+                SELECT seq,lag(seq) OVER(PARTITION BY tenant,endpoint,part ORDER BY n) AS prev
+                FROM partner.receipts
+            ) WHERE seq<=prev
+        """).fetchone()[0]
+    assert count() == total == receipts and missing == inversions == 0
+    print(json.dumps(dict(test="full_drain", accepted=total, receipts=receipts,
+                          missing=missing, inversions=inversions)), flush=True)
+
+
+def noisy_neighbor(drain=False):
     with stack({t: (1, [("healthy", 500)]) for t in ["A", "B"]}) as run:
         seed(run.db, ["A"], 100_000)
         # Observe the backlog in the same transaction as the first B acceptance.
@@ -46,6 +75,8 @@ def noisy_neighbor():
         print(json.dumps(dict(test="equal_weight", generated=100000, pending_at_first_B=depth,
                               samples_s=[round(n, 4) for n in samples], p95_s=round(p95, 4))), flush=True)
         assert depth >= 99000 and min(samples) >= 0 and p95 < 2
+        if drain:
+            reconcile_backlog(run, 100010, timeout=3600)
 
 
 def weighted():
@@ -66,6 +97,9 @@ def weighted():
 
 
 if __name__ == "__main__":
-    noisy_neighbor()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--drain", action="store_true", help="Reconcile every delivery from the first flood")
+    args = parser.parse_args()
+    noisy_neighbor(drain=args.drain)
     noisy_neighbor()
     weighted()

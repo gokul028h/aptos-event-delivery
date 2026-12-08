@@ -1,6 +1,7 @@
 name: aptos-p4
 x-base: &base
   image: ${DELIVERY_IMAGE:-aptos-delivery:local}
+  pull_policy: never
   init: true
   environment: &env
     LEDGER_DB: /data/events.db

@@ -41,10 +41,10 @@ def claim(now=None):
             now = time.time()
         # Stride scheduling: one dispatch advances virtual time inversely to weight.
         tenants = db.execute("""
-            SELECT * FROM tenants t WHERE (
+            SELECT t.*, max(t.pass, s.floor) AS position FROM tenants t CROSS JOIN scheduler s WHERE (
                 SELECT count(*) FROM jobs j
                 WHERE j.tenant=t.id AND j.owner!='' AND j.due>?
-            ) < ? ORDER BY pass,id
+            ) < ? ORDER BY position,t.id
         """, (now, MAX_TENANT_CLAIMS)).fetchall()
         for tenant in tenants:
             job = db.execute("""
@@ -65,7 +65,9 @@ def claim(now=None):
                        (tokens-1,now,job["id"] if job["opened"] else "",job["ep"]))
             db.execute("UPDATE jobs SET owner=?,due=?,attempts=attempts+1 WHERE id=?",
                        (token,now+LEASE,job["id"]))
-            db.execute("UPDATE tenants SET pass=pass+1.0/weight WHERE id=?", (tenant["id"],))
+            # A tenant returning from an idle period starts at the shared clock.
+            db.execute("UPDATE scheduler SET floor=? WHERE id=1", (tenant["position"],))
+            db.execute("UPDATE tenants SET pass=?+1.0/weight WHERE id=?", (tenant["position"], tenant["id"]))
             return dict(job,owner=token,attempts=job["attempts"]+1)
     return None
 

@@ -111,3 +111,19 @@ class DeliveryTests(unittest.TestCase):
         self.assertGreaterEqual(a["p95_s"], 1)
         self.assertEqual(a["p50_s"], a["p95_s"])
         self.assertIsNone(b["p95_s"])
+
+    def test_idle_tenant_has_bounded_catchup(self):
+        for i in range(30):
+            self.send(i, "B", str(i))
+            worker.finish(worker.claim(100), 200, None, 100)
+        for i in range(20):
+            self.send(i, "A", str(i))
+            self.send(i+30, "B", str(i))
+        window = []
+        for i in range(12):
+            job = worker.claim(100)
+            window.append(job["tenant"])
+            worker.finish(job, 200, None, 100)
+        self.assertIn("B", window[:6])
+        self.assertGreaterEqual(window.count("B"), 2)
+        self.assertGreaterEqual(window.count("A"), 8)

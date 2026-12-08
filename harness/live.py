@@ -48,7 +48,6 @@ def controls():
     with stack({"demo": (1, [("healthy", 100), ("pause", 100)]),
                 "dlq": (1, [("poison", 100)]), "circuit": (1, [("breaker", 100)]),
                 "keys": (1, [("rotate", 100)]), "meter": (1, [("meter", 1)])}, limit=2) as run:
-        # A larger attempt budget for the breaker is unnecessary with distinct heads.
         run.workers()
         paid = run.send("demo", "paid", "order-42")
         shipped = run.send("demo", "shipped", "order-42")
@@ -70,6 +69,9 @@ def controls():
         response.raise_for_status()
         assert response.json()["restored"] == 3
         reconciled(run, "dlq", replay)
+        invalid = run.client.post(run.receiver + "/hooks/rotate", content=b"{}",
+                                  headers={"X-Signature": "v1=invalid"})
+        assert invalid.status_code == 401
         versions = []
         for stage in [["v1"], ["v1", "v2"], ["v2"]]:
             run.rotate({k: run.keys[k] for k in stage})
