@@ -159,3 +159,19 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(len(data["series"]),30)
             empty=api.monitor_data("B","all")
             self.assertEqual(sum(p["accepted"] for p in empty["series"]),0)
+
+    def test_eight_expired_claims_quarantine_and_replay(self):
+        first, second = self.send(1), self.send(2)
+        with patch.object(worker, "LIMIT", 8):
+            for attempt in range(1, 9):
+                job = worker.claim(attempt * 46)
+                self.assertEqual((job["id"], job["attempts"]), (first, attempt))
+            self.assertIsNone(worker.claim(9 * 46))
+            worker.finish(job, 200, None, 9 * 46)
+            third = self.send(3)
+            self.assertEqual([api.explain(i)["state"] for i in (first, second, third)], ["dead"] * 3)
+            self.assertEqual(api.replay(second)["restored"], 3)
+            for expected in (first, second, third):
+                replayed = worker.claim(500)
+                self.assertEqual(replayed["id"], expected)
+                worker.finish(replayed, 200, None, 500)

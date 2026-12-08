@@ -90,3 +90,5 @@ Open http://localhost:8000/ or /monitor. The dashboard polls /monitor/data every
 Publish event accepts a JSON object. Inspect opens a live explanation. Replay is available for quarantined deliveries and restores the stream in order. The light/dark setting persists in your browser. Empty chart windows mean no recent activity. Connection failures show a retry status with the last observed values retained.
 
 AUTHOR_NAME and AUTHOR_EMAIL configure attribution. The local demonstration assumes trusted operator access.
+
+Every automatic claim consumes an attempt, including a lease that expires with an unknown remote outcome. Exhaustion clears ownership and quarantines the stream. Ordered replay starts a fresh attempt budget with the original IDs. A partner that already applied the head must deduplicate its replay.

@@ -83,6 +83,7 @@ def init():
         CREATE INDEX IF NOT EXISTS state_counts ON jobs(tenant,state);
         CREATE INDEX IF NOT EXISTS recent_done ON jobs(tenant,finished DESC) WHERE state='done';
         CREATE INDEX IF NOT EXISTS active_claims ON jobs(tenant,due) WHERE owner!='';
+        CREATE INDEX IF NOT EXISTS leased_heads ON jobs(due) WHERE head=1 AND state='pending' AND owner!='';
         CREATE INDEX IF NOT EXISTS event_jobs ON jobs(seq);
         CREATE TABLE IF NOT EXISTS faults(ep TEXT, at REAL);
         CREATE INDEX IF NOT EXISTS fault_window ON faults(ep,at);

@@ -35,10 +35,22 @@ def retry_seconds(value, now):
             return 1
 
 
+def quarantine(db, job):
+    db.execute("""UPDATE jobs SET state='dead',owner=''
+                  WHERE ep=? AND part=? AND seq>=? AND state='pending'""",
+               (job["ep"], job["part"], job["seq"]))
+
+
 def claim(now=None):
     with transaction(True) as db:
         if now is None:
             now = time.time()
+        # A claim consumes an attempt even if the remote outcome is unknown.
+        expired = db.execute("""SELECT ep,part,seq FROM jobs
+            WHERE head=1 AND state='pending' AND owner!='' AND due<=? AND attempts>=?
+        """, (now, LIMIT)).fetchall()
+        for head in expired:
+            quarantine(db, head)
         # Stride scheduling: one dispatch advances virtual time inversely to weight.
         tenants = db.execute("""
             SELECT t.*, max(t.pass, s.floor) AS position FROM tenants t CROSS JOIN scheduler s WHERE (
@@ -101,7 +113,7 @@ def finish(job, status, retry_after, now=None):
         delay = random.uniform(0.5,1)*min(60,2**min(6, job["attempts"]-1))
         db.execute("UPDATE jobs SET owner='',due=?,status=? WHERE id=?", (now+delay,status,job["id"]))
         if job["attempts"]>=LIMIT:
-            db.execute("UPDATE jobs SET state='dead' WHERE ep=? AND part=? AND seq>=?", (ep,job["part"],job["seq"]))
+            quarantine(db, job)
 
 
 def run():
