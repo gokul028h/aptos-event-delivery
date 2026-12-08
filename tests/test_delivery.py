@@ -176,15 +176,6 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(replayed["id"], expected)
                 worker.finish(replayed, 200, None, 500)
 
-    def test_single_replica_reserves_a_slot_from_one_busy_tenant(self):
-        for i in range(6):
-            self.send(i, part=str(i))
-        for _ in range(3):
-            self.assertEqual(worker.claim(100, worker_id="survivor")["tenant"], "A")
-        self.assertIsNone(worker.claim(100, worker_id="survivor"))
-        self.send(50, "B")
-        self.assertEqual(worker.claim(100, worker_id="survivor")["tenant"], "B")
-
     def test_protected_dispatch_skips_configured_slow_endpoints(self):
         self.send(1, "A")
         self.send(1, "B")

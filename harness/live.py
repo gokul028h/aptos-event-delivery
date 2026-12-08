@@ -192,6 +192,7 @@ def controls():
 
 def slow_isolation():
     with stack({"slow": (1, [("slow", 500)]), "fast": (1, [("healthy", 500)])}) as run:
+        run.env["SLOW_ENDPOINTS"] = '["slow/slow"]'
         slow = [run.send("slow", i, str(i))[0] for i in range(12)]
         run.workers()
         until(lambda: sum(run.explain(i)["reason"] == "attempt_in_progress" for i in slow), lambda n: n == 6)
