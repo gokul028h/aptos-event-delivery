@@ -46,18 +46,22 @@ jobs:
       - name: Add vulnerable dependency to disposable scan control
         if: env.CONTROL == 'critical-image'
         run: |
-          docker build -t "$DELIVERY_IMAGE" - <<EOF
+          docker build -t "$DELIVERY_IMAGE-fixture" - <<EOF
           FROM $DELIVERY_IMAGE
           RUN pip install --no-deps --target=/opt/scan-control Django==2.2.3
           EOF
       - name: Block critical image findings
         run: |
+          scan_image="$DELIVERY_IMAGE"
+          if [ "$CONTROL" = critical-image ]; then scan_image="$DELIVERY_IMAGE-fixture"; fi
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e \
-            image --scanners vuln --severity CRITICAL --exit-code 1 --no-progress "$DELIVERY_IMAGE"
+            image --scanners vuln --severity CRITICAL --exit-code 1 --no-progress "$scan_image"
       - name: Deploy scanned image to isolated Compose stack
+        if: env.CONTROL == 'normal'
         run: docker compose up -d --wait --no-build --pull never
       - name: Reconcile rolling replacement
+        if: env.CONTROL == 'normal'
         run: python -m harness.rolling
       - name: Stop ephemeral stack
         if: always()
