@@ -1,3 +1,4 @@
+from typing import Literal
 import math
 from pathlib import Path
 from fastapi.responses import FileResponse
@@ -139,7 +140,7 @@ def latency():
     return {"observed_at": observed, "tenants": rows}
 
 @app.get("/monitor/data")
-def monitor_data(tenant: str = ""):
+def monitor_data(tenant: str = "", window: Literal["5m","1h","1d","1mo","1y","all"] = "5m"):
     with transaction() as db:
         now = time.time()
         tenants = [dict(r) for r in db.execute("SELECT id,weight FROM tenants ORDER BY id")]
@@ -151,19 +152,28 @@ def monitor_data(tenant: str = ""):
         counts = dict(db.execute("SELECT state,count(*) FROM jobs WHERE (?='' OR tenant=?) GROUP BY state",(tenant,tenant)))
         endpoints = [dict(r) for r in db.execute(
             "SELECT id,tenant,rate,pause,opened,probe FROM endpoints WHERE (?='' OR tenant=?) ORDER BY id",(tenant,tenant))]
-        start = int(now // 10)*10-290
+
+        durations = {"5m":300, "1h":3600, "1d":86400, "1mo":30*86400, "1y":365*86400}
+        if window == "all":
+            earliest = db.execute(
+                "SELECT min(accepted) FROM events WHERE (?='' OR tenant=?)", (tenant,tenant)
+            ).fetchone()[0]
+            start = min(earliest if earliest is not None else now, now-300)
+        else:
+            start = now-durations[window]
+        bucket = (now-start)/30
         accepted = dict(db.execute("""
-            SELECT cast(accepted/10 AS INTEGER)*10,count(*) FROM events
-            WHERE accepted>=? AND (?='' OR tenant=?) GROUP BY 1
-        """,(start,tenant,tenant)))
+            SELECT min(29,cast((accepted-?)/? AS INTEGER)),count(*) FROM events
+            WHERE accepted>=? AND accepted<=? AND (?='' OR tenant=?) GROUP BY 1
+        """,(start,bucket,start,now,tenant,tenant)))
         completed = dict(db.execute("""
-            SELECT cast(finished/10 AS INTEGER)*10,count(*) FROM jobs
-            WHERE state='done' AND finished>=? AND (?='' OR tenant=?) GROUP BY 1
-        """,(start,tenant,tenant)))
-        series = [dict(at=t,accepted=accepted.get(t,0),completed=completed.get(t,0))
-                  for t in range(start,start+300,10)]
+            SELECT min(29,cast((finished-?)/? AS INTEGER)),count(*) FROM jobs
+            WHERE state='done' AND finished>=? AND finished<=? AND (?='' OR tenant=?) GROUP BY 1
+        """,(start,bucket,start,now,tenant,tenant)))
+        series = [dict(at=start+i*bucket,accepted=accepted.get(i,0),completed=completed.get(i,0))
+                  for i in range(30)]
     return dict(observed_at=now,tenants=tenants,counts=counts,endpoints=endpoints,
-                deliveries=deliveries,series=series,
+                deliveries=deliveries,series=series,window=window,start=start,end=now,bucket_seconds=bucket,
                 profile={"name":os.environ.get("AUTHOR_NAME","Gokul Raj"),
                          "email":os.environ.get("AUTHOR_EMAIL","mailsforgokulraj@gmail.com")})
 

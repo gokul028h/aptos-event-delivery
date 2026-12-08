@@ -9,6 +9,7 @@ themeButton.onclick = () => setTheme(document.documentElement.dataset.theme === 
 
 const byId = id => document.getElementById(id);
 let latest, selected = '';
+let refreshVersion = 0;
 async function request(path, options) {
  const response = await fetch(path, options);
  const data = await response.json();
@@ -36,7 +37,7 @@ function chart(series) {
   series.forEach((p,i) => {const x=40+i*(width-48)/29, y=195-p[key]/max*180; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);}); ctx.stroke();
  }
  ctx.fillStyle = css.getPropertyValue('--muted');
- ctx.fillText('5 minutes ago',40,222); ctx.fillText('Now',width-30,222);
+ ctx.fillText(new Date(latest.start*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),40,222); ctx.fillText('Now',width-30,222);
  byId('chartSummary').textContent = series.reduce((s,p)=>s+p.accepted,0)+' events accepted · '+series.reduce((s,p)=>s+p.completed,0)+' deliveries acknowledged in this window';
 }
 function options(select, tenants, all) {
@@ -47,9 +48,15 @@ function options(select, tenants, all) {
  if ([...select.options].some(o=>o.value===old)) select.value=old;
 }
 async function refresh() {
+ const version=++refreshVersion;
  try {
-  const [data, latency] = await Promise.all([request('/monitor/data?tenant='+encodeURIComponent(byId('filter').value)), request('/metrics/latency')]);
+  const [data, latency] = await Promise.all([request('/monitor/data?tenant='+encodeURIComponent(byId('filter').value)+'&window='+byId('timeRange').value), request('/metrics/latency')]);
+  if(version!==refreshVersion) return;
   latest=data;
+  const seconds=data.bucket_seconds;
+  const unit=seconds>=86400?'days':seconds>=3600?'hours':seconds>=60?'minutes':'seconds';
+  const size=seconds/(seconds>=86400?86400:seconds>=3600?3600:seconds>=60?60:1);
+  byId('bucketLabel').textContent='Counts per '+Number(size.toFixed(2))+' '+unit+'.';
   if(byId('filter').options.length===1) {options(byId('filter'),data.tenants,true); options(byId('tenant'),data.tenants,false); if(data.tenants.some(t=>t.id==='demo')) byId('tenant').value='demo';}
   for(const key of ['done','pending','dead']) byId(key).textContent=(data.counts[key]||0).toLocaleString();
   byId('endpointCount').textContent=data.endpoints.length;
@@ -79,9 +86,10 @@ async function refresh() {
   byId('email').href='mailto:'+data.profile.email;
   byId('connection').textContent='Live · updated '+new Date(data.observed_at*1000).toLocaleTimeString();
   if(selected && byId("inspection").open) await inspect(selected, false);
- } catch(error) {byId('connection').textContent='Connection interrupted · retrying';}
+ } catch(error) {if(version!==refreshVersion)return;byId('connection').textContent='Connection interrupted · retrying';}
 }
 byId('filter').onchange=refresh;
+byId('timeRange').onchange=refresh;
 window.addEventListener('resize',()=>latest&&chart(latest.series));
 themeButton.addEventListener('click',()=>latest&&chart(latest.series));
 async function poll(){await refresh();setTimeout(poll,2000);}

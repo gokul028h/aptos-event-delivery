@@ -142,3 +142,20 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(sum(row["accepted"] for row in snapshot["series"]),2)
         self.assertEqual(sum(row["completed"] for row in snapshot["series"]),1)
         self.assertEqual(api.monitor_data("missing")["deliveries"],[])
+
+    def test_monitor_historical_windows(self):
+        now=1800000000
+        ages=[10,600,7200,2*86400,40*86400,400*86400]
+        for i,age in enumerate(ages):
+            delivery=self.send(i,part=str(i))
+            with db.transaction(True) as conn:
+                conn.execute("UPDATE events SET accepted=? WHERE seq=(SELECT seq FROM jobs WHERE id=?)",(now-age,delivery))
+                conn.execute("UPDATE jobs SET state='done',finished=? WHERE id=?",(now-age+1,delivery))
+        with patch("app.api.time.time",return_value=now):
+            for window,expected in [("5m",1),("1h",2),("1d",3),("1mo",4),("1y",5),("all",6)]:
+                data=api.monitor_data("A",window)
+                self.assertEqual(sum(p["accepted"] for p in data["series"]),expected)
+                self.assertEqual(sum(p["completed"] for p in data["series"]),expected)
+                self.assertEqual(len(data["series"]),30)
+            empty=api.monitor_data("B","all")
+            self.assertEqual(sum(p["accepted"] for p in empty["series"]),0)
