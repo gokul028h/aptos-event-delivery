@@ -104,7 +104,7 @@ def verify(project, api, partner):
         for delivery in accepted:
             until(lambda: client.get(f"{api}/deliveries/{delivery}/explain").json()["state"], lambda s: s == "done")
         counts = json.loads(compose("exec", "-T", "partner", "python", "-c",
-            "import json,os,sqlite3; c=sqlite3.connect(os.environ['RECEIPT_DB']); "
+            "import json,os,sqlite3; c=sqlite3.connect(os.environ.get('RECEIPT_DB','/data/receipts.db')); "
             "print(json.dumps(dict(c.execute('SELECT id,count(*) FROM calls GROUP BY id'))))"))
         repeated = sum(max(0, counts.get(delivery, 0)-1) for delivery in accepted)
         print(json.dumps(dict(test="rolling", accepted=len(accepted), distinct_receipts=len(seen),
