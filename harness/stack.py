@@ -65,7 +65,15 @@ class Stack:
     def rotate(self, keys):
         replacement = self.root / "next.json"
         replacement.write_text(json.dumps(keys))
-        replacement.replace(self.key_file)
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                replacement.replace(self.key_file)
+                return
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.01)
 
     def launch(self, *args):
         proc = subprocess.Popen([sys.executable, "-m", *args], env=self.env, stdout=subprocess.DEVNULL)

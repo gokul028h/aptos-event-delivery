@@ -1,0 +1,283 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+/Title (Ordered partner delivery \174 Design decisions)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 2
+/Kids [ 4 0 R 10 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Contents 5 0 R
+/MediaBox [ 0 0 595.2756 841.8898 ]
+/Resources <<
+/Font <<
+/F1 6 0 R
+/F1-0 7 0 R
+/F2 8 0 R
+/F2-0 9 0 R
+>>
+/ProcSet [ /ImageB /ImageC /ImageI /PDF /Text ]
+>>
+/Rotate 0
+/Trans <<
+>>
+/Type /Page
+/Annots [ ]
+/Parent 2 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 4738
+>>
+stream
+q
+1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
+0 .407843 .329412 rg
+BT /F2 10 Tf 12 TL ET
+BT 1 0 0 1 42 798.8898 Tm (APTOS  /  PROBLEM 4) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 10 Tf 12 TL ET
+BT 1 0 0 1 413 798.8898 Tm (ENGINEERING DESIGN) Tj T* ET
+.796078 .854902 .839216 RG
+n 42 786.8898 m 553.2756 786.8898 l S
+.086275 .176471 .203922 rg
+BT /F2 27 Tf 32.4 TL ET
+BT 1 0 0 1 42 740.8898 Tm (An event is one fact.) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 42 717.8898 Tm (Each subscribed endpoint receives its own durable delivery obligation.) Tj T* ET
+.796078 .854902 .839216 RG
+n 42 49 m 553.2756 49 l S
+.282353 .376471 .407843 rg
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 33 Tm (Multi-tenant event delivery platform) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 520.2756 33 Tm (1 / 2) Tj T* ET
+0 .407843 .329412 rg
+BT /F2 15 Tf 18 TL ET
+BT 1 0 0 1 42 668 Tm (Acceptance defines order) Tj T* ET
+q
+1 0 0 1 42 592 cm
+q
+.086275 .176471 .203922 rg
+BT 1 0 0 1 0 52.9 Tm /F1 11.1 Tf 16 TL (A producer may retry after losing the API response. One SQLite write transaction stores its event and all) Tj T* -0.012794 Tw (subscribed deliveries before returning HTTP 202. A unique tenant and producer ID identifies an identical) Tj T* 0 Tw (retry. Reusing the ID with a different partition or payload returns HTTP 409. The acceptance sequence) Tj T* (orders events within a stream. Producers supply their intended business order.) Tj T* ET
+Q
+Q
+0 .407843 .329412 rg
+BT /F2 15 Tf 18 TL ET
+BT 1 0 0 1 42 561 Tm (A stream belongs to one partner) Tj T* ET
+q
+1 0 0 1 42 485 cm
+q
+.086275 .176471 .203922 rg
+BT 1 0 0 1 0 52.9 Tm /F1 11.1 Tf 16 TL (The stream key combines tenant, endpoint and partition key. A partial unique index permits one) Tj T* (unresolved head. A failed payment blocks shipment for that order at the shipping partner. Analytics can) Tj T* (acknowledge both copies independently. Successful acknowledgement and promotion of the earliest) Tj T* (successor share a transaction.) Tj T* ET
+Q
+Q
+.909804 .94902 .929412 rg
+n
+49 350 m
+546.2756 350 l
+550.1452 350 553.2756 353.1304 553.2756 357 c
+553.2756 455 l
+553.2756 458.8696 550.1452 462 546.2756 462 c
+49 462 l
+45.1304 462 42 458.8696 42 455 c
+42 357 l
+42 353.1304 45.1304 350 49 350 c
+h
+f*
+0 .407843 .329412 rg
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 56 441 Tm (ORDER 42) Tj T* ET
+.086275 .176471 .203922 rg
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 56 414 Tm (Shipping) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 150 414 Tm (paid: HTTP 429) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 319 414 Tm (shipped: waiting for paid) Tj T* ET
+.086275 .176471 .203922 rg
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 56 382 Tm (Analytics) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 150 382 Tm (paid: acknowledged) Tj T* ET
+.282353 .376471 .407843 rg
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 319 382 Tm (shipped: acknowledged) Tj T* ET
+.796078 .854902 .839216 RG
+n 56 401 m 539.2756 401 l S
+0 .407843 .329412 rg
+BT /F2 15 Tf 18 TL ET
+BT 1 0 0 1 42 321 Tm (Two processes, one scheduling history) Tj T* ET
+q
+1 0 0 1 42 245 cm
+q
+.086275 .176471 .203922 rg
+BT 1 0 0 1 0 52.9 Tm /F1 11.1 Tf 16 TL (Each worker has four HTTP threads. SQLite WAL gives readers a consistent snapshot while short write) Tj T* (transactions serialize claims. Workers select an eligible tenant with the lowest virtual position and) Tj T* (advance it by one divided by its weight. A seven-claim ceiling leaves a slot for a peer in the two-worker) Tj T* (configuration. Multiple slow tenants can still occupy all eight slots.) Tj T* ET
+Q
+Q
+0 .407843 .329412 rg
+BT /F2 15 Tf 18 TL ET
+BT 1 0 0 1 42 214 Tm (Why a local database fits this submission) Tj T* ET
+q
+1 0 0 1 42 154 cm
+q
+.086275 .176471 .203922 rg
+BT 1 0 0 1 0 36.9 Tm /F1 11.1 Tf 16 TL (A shared local volume lets the same API and worker code run natively and under Compose. The) Tj T* (receiver has its own database. No transaction spans a network request. The cost is a single-host write) Tj T* (bottleneck, and the database host remains a failure domain.) Tj T* ET
+Q
+Q
+ 
+
+Q
+q
+0.0 0.0 595.2756 841.8898 re
+W
+n
+1 0 0 1 0 0 cm
+BT
+/F1-0 12 Tf
+14.4 TL
+ET
+0 0.407843 0.329412 rg
+BT
+/F2-0 15 Tf
+18 TL
+ET
+BT
+1 0 0 1 42 125 Tm
+(What survives a power loss) Tj
+T*
+ET
+0.086275 0.176471 0.203922 rg
+BT
+/F1-0 11 Tf
+13.2 TL
+ET
+BT
+1 0 0 1 42 104 Tm
+(API writes use FULL synchronization\056 Worker progress uses WAL NORMAL synchronization\056) Tj
+T*
+ET
+BT
+1 0 0 1 42 88 Tm
+(A host power loss can roll back a recent acknowledgement\056 Recovery then reuses the same) Tj
+T*
+ET
+BT
+1 0 0 1 42 72 Tm
+(delivery ID\054 so the partner must retain its deduplication record\056) Tj
+T*
+ET
+Q
+
+endstream
+endobj
+6 0 obj
+<<
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+/Name /F1
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+7 0 obj
+<<
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+/Name /F1
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+8 0 obj
+<<
+/BaseFont /Helvetica-Bold
+/Encoding /WinAnsiEncoding
+/Name /F2
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+9 0 obj
+<<
+/BaseFont /Helvetica-Bold
+/Encoding /WinAnsiEncoding
+/Name /F2
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+10 0 obj
+<<
+/Contents 11 0 R
+/MediaBox [ 0 0 595.2756 841.8898 ]
+/Resources <<
+/Font 12 0 R
+/ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>>
+/Rotate 0
+/Trans <<
+>>
+/Type /Page
+/Parent 2 0 R
+>>
+endobj
+11 0 obj
+<<
+/Filter [ /ASCII85Decode /FlateDecode ]
+/Length 2036
+>>
+stream
+Gatn&>uTK;'Sc)P($BJfS`%N5pE_C?ATjaubtP;U>JVetj@V1Arr'Q$MOft`m'+A]6UP\SSF`?8Ho.ZCIa[^IYDM,>khX:DdYq3G9#o&@<e&M;FY]b'4Ij[:,>(GY@Z9LDrZo.H;*#+=BDYd#D7[K)SC).-:Zh8fS5qM<T&6\7Ij',.FF3cXrEm``)ZNR5Dm]@n%josl)bnu%Cc\/a]uA8pqN@[soWtOYc/mL#Ed;kOF%I1k03=K!a-L=q.IO'D4rH#.)?(X.Z?/]_QR=gR4eK``C77gc8N*&3&)UCZjWk_hVtcR@FRNs&`!sb]A2ACOPk>AIO_$X;q"hC_RX?R+Zp$FV,ituT&)(jmlf:Wi4E1)I2Ug>V.`fb;W^gd`LW5P)"UWm$qg^=gcLrbkgril9:V"j5>5O*h<2e&2>5i[i<7P1:P#mH$?6%.G^Oi-Y);HFS#1\/?gLq:q\o'%%cFhX.cH/S"Z&f\j\YH#7IUd3m.S4!O3m!+2KY?a]>\?Qn^K<7TE:9u?R8.7L<Zn.2rp$5Ah]YS%'s9[)p&3t8r+%]S/`XI0.8B]fT?`W(>Drt:OeO<%G5B$gV[DR["2gH,U+1=rj29c;)I^>AQ^Xf2-]Qb51^S.-V%a(MX+eu^nk,ia(;S\*MNi<j&?"R1R?P/^K9[-GP5N]U-B$0KOb$DKq/3Y(7/`<+K>9*(l(N!#&?=:GHRi5^D`Ug0_^$6s-5kgudV0k_(1-1@9D4,dfZrIP1>EoJV,Heg)n8i+Sd27JX,9^N]1f<^.=D_^aK1r3,[LgJ3pX[k($25#9!3CQ3gVQLDl'C81R*A4S\!G&=Rugo@GRQ\/H3l_lb\!O2fP)#2AZ+>UsX0P@%9V<lQJCaWfuVU?N8$ks(6C/Sci*1M+</#V:ZF=@n_]i00Ql$2"EY5a/He_iq5FdLDkO)+u<Hb9;JG!=Jd1"d7BN8's3T^Ze5I!^F=tR'D`\QZ"1Vmm^Bge7sXA'``:GJqVDR;VPCL<OOAF)(9BIICN8.;GqPXD2J.oi6&r$HO.l^7G7qT'#B-.lG)s.aE(\#<%Ks<;,D/EpPhq<*oHR_MDY"+tBl.$Z!$LAAiU`3`N$\+1[CV(C$eh']j@[8<1]ipDgdG#UpOk^3O5<jfh@U?nWDY9D8$Eq4b*C4UjTBS!@J>/"^T5LnEW(2R:n'IO9+DYf39IZ$L;f2Ah,LItDmG*/%_\P[9YuP-kKR*L"/W4?r.*RR<O<=)gK7AZ0:`l<.uf#geC"&VNHLCI$S$?iac:%6VU9L7HUY#-be=ne?MZs$8<L@eFP#Z$#,&H7VSXd7"!n'I&\2kWC)R:Q*L&uIZrY6EV6FX_[VOBdKfVs=]$'"3$_)JM86?kAk7g^]hiT5'Pm<Du"cf@:,D.Z-m[DMArn>`gEi[cS[_*"T%LdmrNj52Z?c*$3c%nmJ.FtLsI^aMYNZl&o)McocZY!!3!Kq7.;]SqYkKV'dV6LF-.:kl4fl,n3ocR,_`lI!l&#=Uflg!.uR#Ml""rLCteai-s$bgVVjYkDifRX0l-U-[apGpunV)PbY>.KgFquJhrLrf*?8pMlWL])@oQ9Gat0,P6UW]"9=#Ql$0WnMU-ja]PqA&%JMh&4P\"tk-5#8[KgVn6J$4QWm4XhfmIR%Wosp%\h.R(WOIBQXer!N'&DmP849BS&7@$eW6Jcr:rPdJFj.@FPVu`uudLceF<fmU-D5H/)d?cs":Z)&Absk!LlBNT%!Ib(ffn_=6Lre"0'aWfNIBVqe*4gMM=HAJ5h:ksDA*0J5&o)@t6!0)!c$gEb'h4m^T:i<l7Ibi"FA<iKjdSD-F0*Yoegg*jEldl_d)^`]ou)i^WahtWiS',?@WFVV>_HB/:MAW`qT@,.S4LE2RqGYL8%P6ckD[ct##1q2D[CoN/U@ENH)d-#]!ZS=LA@*r:"@<n8SN:egAHIV;QDLak)FhSffOYJQh8C$'g^SQ[=3KNQYRoRD@12-@5ERCZ=TJqPe/3kI(#Rr@8'-"IJ@ECmboIa7[>Fo2,0;"t1-iX/mD8'?~>
+endstream
+endobj
+12 0 obj
+<<
+/F1 6 0 R
+/F2 8 0 R
+>>
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000015 00000 n 
+0000000110 00000 n 
+0000000176 00000 n 
+0000000225 00000 n 
+0000000480 00000 n 
+0000005270 00000 n 
+0000005377 00000 n 
+0000005484 00000 n 
+0000005596 00000 n 
+0000005708 00000 n 
+0000005910 00000 n 
+0000008039 00000 n 
+trailer
+<<
+/Size 13
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+8081
+%%EOF

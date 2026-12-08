@@ -1,4 +1,7 @@
 """Black-box crash, retry, endpoint-control, rotation and replay checks."""
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
+import threading
 import json
 import sqlite3
 import time
@@ -44,6 +47,38 @@ def crash_and_mixed():
                               ordered_mixed=8, retry_after_gaps_s=pauses)), flush=True)
 
 
+def rotate_under_traffic(run):
+    stopping = threading.Event()
+
+    def produce():
+        ids = []
+        while not stopping.is_set():
+            ids.extend(run.send("keys", len(ids)))
+            stopping.wait(.04)
+        return ids
+
+    def verified():
+        with closing(sqlite3.connect(run.receipt_db)) as conn:
+            return [row[0] for row in conn.execute("SELECT versions FROM signatures ORDER BY rowid")]
+
+    run.rotate({"v1": run.keys["v1"]})
+    with ThreadPoolExecutor(1) as pool:
+        producer = pool.submit(produce)
+        try:
+            for keys in [["v1"], ["v1", "v2"], ["v2"]]:
+                run.rotate({k: run.keys[k] for k in keys})
+                label = ",".join(keys)
+                until(verified, lambda versions: versions.count(label) >= 3)
+        finally:
+            stopping.set()
+        ids = producer.result()
+    reconciled(run, "keys", ids)
+    stages = [(stage, len(list(group))) for stage, group in groupby(verified())]
+    assert [stage for stage, count in stages] == ["v1", "v1,v2", "v2"]
+    assert sum(count for stage, count in stages) == len(ids)
+    return dict(stages)
+
+
 def controls():
     with stack({"demo": (1, [("healthy", 100), ("pause", 100)]),
                 "dlq": (1, [("poison", 100)]), "circuit": (1, [("breaker", 100)]),
@@ -72,15 +107,7 @@ def controls():
         invalid = run.client.post(run.receiver + "/hooks/rotate", content=b"{}",
                                   headers={"X-Signature": "v1=invalid"})
         assert invalid.status_code == 401
-        versions = []
-        for stage in [["v1"], ["v1", "v2"], ["v2"]]:
-            run.rotate({k: run.keys[k] for k in stage})
-            delivery = run.send("keys", "-".join(stage))[0]
-            until(lambda: run.explain(delivery)["state"], lambda s: s == "done")
-            with closing(sqlite3.connect(run.receipt_db)) as conn:
-                seen = conn.execute("SELECT versions FROM signatures WHERE id=?", (delivery,)).fetchone()[0]
-            assert seen.split(",") == stage
-            versions.append(seen)
+        versions = rotate_under_traffic(run)
         # Observe dispatch reservations independently of receiver/network jitter.
         with closing(sqlite3.connect(run.db)) as conn:
             conn.executescript("""
