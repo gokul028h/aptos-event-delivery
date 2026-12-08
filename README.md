@@ -1,106 +1,125 @@
-# Ordered partner delivery
+# Aptos Event Delivery
 
-A retailer can publish `paid` and `shipped` for the same order while shipping and analytics are running at different speeds. Each partner gets a separate, signed delivery. At the shipping endpoint, the payment acknowledgement releases the shipment. Operators can inspect the exact dependency through `GET /deliveries/{id}/explain`.
+An event delivery engine designed for ordered, reliable, and tenant-fair webhook distribution. For example, a retailer can publish `paid` and `shipped` events for the same order while downstream shipping and analytics services run at different speeds. Each endpoint receives a separate, signed delivery, and strict per-stream ordering ensures a shipping endpoint won't receive a `shipped` event until `paid` is acknowledged.
 
-The [two-page design](Design.pdf) covers acceptance, ordering, fairness and failure recovery. [Verification evidence](evidence/results.json) includes observed samples and CI runs.
+Operators can inspect exact dependency states and pause deadlines via `GET /deliveries/{id}/explain`.
 
-## Run the stack
+| **Artifact** | **Path / Link** | **Description** |
+| :--- | :--- | :--- |
+| **Architecture & Design** | [Design.pdf](Design.pdf) | Acceptance, ordering, fairness, and failure recovery design |
+| **Benchmarks & CI Runs** | [evidence/results.json](evidence/results.json) | Observed latency samples, fairness ratios, and CI verification runs |
+| **CI Pipeline** | [.github/workflows/verify.yml](.github/workflows/verify.yml) | Automated test, Trivy vulnerability scan, and rolling deployment workflow |
 
-From this directory, with Docker Compose v2 and a Linux container engine:
+---
 
-```sh
+## Quick Start
+
+Requires **Docker Compose v2** and a Linux container engine.
+
+```bash
 docker compose up -d --build --wait
 docker compose ps
 ```
 
-Open the [tenant latency dashboard](http://127.0.0.1:8000/dashboard) or the [interactive API](http://127.0.0.1:8000/docs). The API listens on port 8000 and the mock partner on 8001, both on loopback. `API_PORT` and `PARTNER_PORT` override the host ports. API, worker1 and worker2 share one application database on a named local volume. The partner records calls and applied deliveries on a separate volume. `docker compose stop` stops the processes. `docker compose up -d` starts them again with their data.
+### Services & Endpoints
 
-### Follow one order
+The stack runs an API, two worker processes (`worker1`, `worker2`), and a mock partner service on loopback:
 
-In the interactive API, open `POST /events`, choose **Try it out**, and send this event. Then send it again with `event_id` set to `order-42-shipped` and the payload status set to `shipped`. Use fresh IDs for each demonstration.
+| **Component / Interface** | **URL / Default Port** | **Override Env** | **Storage / Notes** |
+| :--- | :--- | :--- | :--- |
+| **Live Monitor UI** | `http://localhost:8000/` (or `/monitor`) | `API_PORT` | Selectable activity history, demo triggers, and DLQ replay |
+| **Tenant Latency Dashboard** | `http://127.0.0.1:8000/dashboard` | `API_PORT` | Tenant p50/p95 delivery latency breakdown |
+| **Interactive API Docs** | `http://127.0.0.1:8000/docs` | `API_PORT` | Swagger UI; shares a single SQLite database on a named volume |
+| **Mock Partner Service** | `http://127.0.0.1:8001` | `PARTNER_PORT` | Records incoming calls and applied deliveries on a separate volume |
+
+To stop and restart while preserving volume state:
+
+```bash
+docker compose stop
+docker compose up -d
+```
+
+---
+
+## Interactive Walkthrough
+
+### 1. Using the Live Monitor
+Open `http://localhost:8000/`. The monitor polls `/monitor/data` every two seconds, charting accepted events and acknowledged deliveries in time buckets for the selected range.
+
+* Select the **`demo`** tenant and click the **paid/shipped demo** button.
+* Inspect the **`limited`** partner's shipment delivery to see it blocked by the earlier payment (`429`) alongside its retry deadline, then watch it acknowledge automatically once recovered.
+* You can also publish custom JSON events, inspect live delivery explanations, replay quarantined (DLQ) deliveries in order, and toggle persistent light/dark themes. *(Note: Empty chart windows indicate idle periods; connection drops display a retry status while retaining last-known metrics.)*
+
+### 2. Using the API Directly
+In `/docs`, open **`POST /events`** and submit a payment event (use fresh IDs per run):
 
 ```json
-{"tenant":"demo","event_id":"order-42-paid","partition_key":"order-42","payload":{"status":"paid"}}
+{
+  "tenant": "demo",
+  "event_id": "order-42-paid",
+  "partition_key": "order-42",
+  "payload": {"status": "paid"}
+}
 ```
 
-A 202 response contains the acceptance sequence and delivery IDs in endpoint-name order. For `demo` the order is `flap`, `healthy`, `limited`, `slow`. Inspect the third ID from the shipment response using `GET /deliveries/{id}/explain`. While the payment is paused, the shipment shows `earlier_delivery_pending`, the payment ID and sequence, its last status of 429, and the deadline in `controls.endpoint_retry_after` (Unix seconds). The healthy copy can already show `acknowledged`. The limited fixture asks for 30 seconds on the first attempt **of each delivery**, so both updates eventually experience a pause. The live test also includes a partner that pauses payment alone.
+Send a second request with `event_id` set to `order-42-shipped` and `payload.status` set to `shipped`.
 
-| Operation | Result |
-|---|---|
-| `POST /events` | Atomically accepts and fans out. A matching tenant/event ID retry returns the same IDs. Conflicting content returns 409. |
-| `GET /deliveries/{id}/explain` | Snapshot of the head and constraints, or the acknowledgement time. A constraint deadline is the earliest eligibility time. |
-| `POST /deliveries/{id}/replay` | Restores a quarantined stream from any dead member ID and returns the number restored. |
-| `GET /health`, `GET /metrics` | Database readiness, queue counts, oldest acceptance, retry counts by state, and endpoint control deadlines. |
-| `GET /metrics/latency`, `GET /dashboard` | Nearest-rank median and p95 for the latest 500 acknowledgements per tenant, plus current pending and dead counts. |
-| Partner `GET /receipts?tenant=demo&after=0` | Applied delivery IDs, stream, sequence and receipt time in application order. Page with the last row's `n`. |
+* The `202` response returns the acceptance sequence and delivery IDs sorted by endpoint name (`flap`, `healthy`, `limited`, `slow`).
+* Call **`GET /deliveries/{id}/explain`** using the third delivery ID (`limited`) from the shipment response.
+* Because the `limited` fixture enforces a 30-second pause on first attempts, the shipment reports `earlier_delivery_pending`, referencing the payment ID, its `429` status, and the `controls.endpoint_retry_after` Unix timestamp—even while the `healthy` endpoint has already acknowledged both.
 
-### Run the checks
+---
 
-The first three commands use just the built image and Docker. Each live or load suite creates fresh databases, keys, HTTP servers and worker processes inside its own container. Benchmarks should run one at a time on an otherwise idle host.
+## Verification & Benchmarks
 
-```sh
-docker compose run --rm --no-deps api python -m unittest discover -s tests -v
-docker compose run --rm --no-deps api python -m harness.live
-docker compose run --rm --no-deps api python -m harness.flood
-```
+The test suites spin up isolated databases, signing keys, HTTP servers, and worker processes. Run benchmarks one at a time on an idle host.
 
-* **Unit tests** exercise concurrent idempotency and claims, expired ownership, stream replay, shared pauses, the half-open probe, tenant isolation, idle re-entry, weighted share and latency reporting.
-* **Live HTTP checks** kill a worker after a receipt but before acknowledgement. They check stable retry IDs, ordered effects across four partner types, Retry-After timestamps, circuit opening and recovery, token-bucket spacing, replay with a new arrival, the payment explanation before and after recovery, and three signing stages. The slow-partner check fills seven dispatch slots and measures a healthy peer in the eighth.
-* **Load checks** stage 100,000 A events with the normal storage insertion routine in batches of 10,000, then submit ten B events on one order through HTTP. A test-only database trigger records A's pending depth inside the first B acceptance. Each sample is the receiver timestamp minus the event acceptance timestamp. With ten samples the nearest-rank p95 is the maximum. Two fresh equal-weight trials each require p95 below two seconds. A separate one-minute trial starts with 100,000 events on each side, checks both still have backlog, and requires a receipt ratio of 2.7 to 3.3 at 3:1 weights.
-* **Full reconciliation** adds a final drain of the first 100,010 deliveries. It compares identities, tenant, key and sequence against the independent receiver database and checks every stream for inversions. Allow up to an hour for the drain, depending on disk and CPU.
+| **Suite** | **Docker Command** | **What It Validates** |
+| :--- | :--- | :--- |
+| **Unit Tests** | `docker compose run --rm --no-deps api python -m unittest discover -s tests -v` | Concurrent idempotency, claim leases/expiration, stream replay, shared pauses, half-open probes, tenant isolation, idle re-entry, weighted share, and latency reporting |
+| **Live HTTP & Faults** | `docker compose run --rm --no-deps api python -m harness.live` | Mid-flight worker kills, stable retry IDs, ordered effects across 4 partner types, `Retry-After` handling, circuit breakers, token-bucket pacing, 3-stage key rotation, and slow-partner isolation (protected dispatch slot per worker) |
+| **Load & Fairness** | `docker compose run --rm --no-deps api python -m harness.flood` | Stages 100k `A` events in 10k batches and submits 10 `B` events (`p95 < 2.0s` across two equal-weight trials); runs a 60s backlog trial with 100k events/tenant verifying a `3:1` receipt ratio within `[2.7, 3.3]` |
+| **Full Reconciliation** | `docker compose run --rm --no-deps api python -m harness.flood --drain` | Drains 100,010 deliveries and verifies identities, tenant, key, and sequence against the receiver DB with zero inversions *(takes up to 1 hour)* |
 
-```sh
-docker compose run --rm --no-deps api python -m harness.flood --drain
-```
+### Rolling Restarts & Native Execution
 
-For a native run, install Python 3.10+ in a virtual environment, then run `python -m pip install -r requirements.txt`. The same `python -m unittest discover -s tests -v`, `python -m harness.live` and `python -m harness.flood` commands work from this directory. The native suites use temporary ports and leave the Compose stack independent.
+To test zero-downtime worker restarts against the running Compose stack (requires Python 3.10+ and `docker` on `PATH`):
 
-### Replace each worker during traffic
+Set `TRACE_WORKER_CLAIMS=1` before starting Compose. Use `$env:TRACE_WORKER_CLAIMS = "1"` in PowerShell or `export TRACE_WORKER_CLAIMS=1` in Bash.
 
-With the Compose stack running, execute this on the host with the Python dependencies installed and Docker on PATH:
-
-```sh
+```bash
+docker compose up -d --build --wait
 python -m harness.rolling
 ```
 
-The producer continues submitting to twelve keys. The harness gracefully stops one worker, checks its exit status, and waits for its peer to acknowledge a fresh marker before recreating the stopped worker. It repeats for the other worker, then compares every accepted ID and sequence with actual receipts and terminal API state. The default Compose project is `aptos-p4`. For another project or host ports, pass `--project`, `--api`, and `--partner`.
+This streams events across 12 keys while gracefully stopping and recreating `worker1` and `worker2` in turn, verifying exit codes, peer takeover, and zero lost or out-of-order deliveries. Pass `--project`, `--api`, or `--partner` if overriding the default `aptos-p4` project or ports.
 
-## Configuration and release checks
+> **Native Execution:** Create a Python 3.10+ virtual environment, run `python -m pip install -r requirements.txt`, and invoke `unittest`, `harness.live`, or `harness.flood` directly using temporary ports without touching the Compose stack.
 
-The API bootstraps tenants, weights, endpoint URLs and rates from `SUBSCRIPTIONS` in Compose. Existing rows keep their stored settings. The shipped demonstration includes healthy tenants A and B and a four-partner demo tenant. Each tenant subscribes to all its configured endpoints. The `rate` field is tokens per second with capacity `max(1, rate)`. Worker defaults are four threads per process, a 45-second lease, a 15-second HTTP client timeout per network operation, and eight attempts before quarantine. `MAX_ATTEMPTS` can override the attempt limit.
+---
 
-Workers read the mounted `config/signing.json` at send time. Its values are public test fixtures. To rotate, distribute the new verifier key, atomically replace the signing file with old and new versions, allow in-flight requests to settle, then remove the old version. The live check gives the receiver a separate verification file and independently validates every advertised digest over the raw request bytes.
+## Configuration & Operations
 
-The repository's [verification workflow](.github/workflows/verify.yml) runs unit, live and fairness tests, builds a candidate image, checks it with Trivy, and deploys that same image to an ephemeral Compose environment for the rollout check. A test failure, scanner failure or CRITICAL finding blocks deployment. Manual `failing-test` and `critical-image` controls exercise both failure paths. The latter scans a disposable image with a known vulnerable dependency. The workflow uses read-only repository permissions.
+| **Setting / Component** | **Default / Behavior** |
+| :--- | :--- |
+| **`SUBSCRIPTIONS`** | Bootstraps tenants (`A`, `B`, `demo`), weights, URLs, and token-bucket rates (`capacity = max(1, rate)`). Existing DB rows retain their stored settings. |
+| **Worker Defaults** | 4 threads per process, 45s claim lease, 15s HTTP timeout, and 8 max attempts before quarantine (overridable via `MAX_ATTEMPTS`). |
+| **Signing & Rotation** | Workers read `config/signing.json` at send time. To rotate keys: distribute the new verifier key, atomically update `signing.json` with both old and new versions, let in-flight requests drain, then remove the old key. |
+| **Git Attribution** | Configure `AUTHOR_NAME` and `AUTHOR_EMAIL` environment variables if needed. |
 
-## Known limits and another week
+### CI/CD gates
 
-* SQLite WAL and the named volume require a single database host. An acknowledged delivery survives worker loss, while loss of the volume requires recovery from a backup. API acceptance uses SQLite FULL synchronization. Worker transactions use WAL NORMAL synchronization. Machine power loss can roll back recent worker progress and cause redelivery of a stable ID. WAL permits one writer at a time. Runtime latency depends on host contention and receiver capacity.
-* Delivery attempts are at least once. Partners must atomically deduplicate the delivery ID with their business update. The sequence reflects API acceptance order. A producer that submits shipment first defines that order.
-* The scheduler measures dispatch opportunities. Slow HTTP calls consume worker threads, and two slow tenants together can saturate the pool. The seven-claim limit assumes the supplied eight-slot deployment. Circuit pauses apply to future claims. Requests already in flight may finish during a pause.
-* The dashboard covers completed deliveries and marks an empty sample explicitly. Pending and DLQ counts make unfinished work visible. There is no retention policy, full application-side attempt history, tenant authentication or per-endpoint secret store in this local assessment build.
-* With another week, I would first load-test the 30-tenant, 200-endpoint distribution with different partner latencies and measure write-lock waits. I would use those results to size isolated HTTP capacity or move stream heads and claims to PostgreSQL. Before exposing ingress, I would add credential-based tenant identity, scoped operator access, a secret manager and restore testing. Attempt history and retention would follow the same stream and delivery IDs.
+* **CI Pipeline:** The repository's [verify.yml](.github/workflows/verify.yml) workflow runs unit, live, and fairness suites, builds a candidate Docker image, scans it with Trivy (`CRITICAL` severity fails the build), and deploys that exact image to an ephemeral Compose stack for rolling verification. Manual workflow inputs (`failing-test` and `critical-image`) validate both failure gates.
+* See the [hardening verification record](evidence/hardening.md). The ZIP embeds its source commit in the archive comment.
 
-The submission ZIP also contains `history.bundle`. To inspect the private commit history offline, use `git clone history.bundle review-history`.
+---
 
-## Interactive operator dashboard
+## Trade-offs & Production Roadmap
 
-Open [the dashboard](http://localhost:8000/) or [the monitor](http://localhost:8000/monitor). The dashboard polls /monitor/data every two seconds and charts actual accepted events and acknowledged deliveries in time buckets for the selected range. Choose the demo tenant and click the paid/shipped demo button. Inspect a limited-partner shipment to see its earlier payment and pause deadline, then watch acknowledgement after recovery.
+| **Area** | **Current Assessment Implementation** | **Production Next Steps (1-Week Roadmap)** |
+| :--- | :--- | :--- |
+| **Storage & Concurrency** | Single-host SQLite WAL on a named volume (`FULL` sync on API writes; `NORMAL` sync on worker writes). Hard power loss may trigger at-least-once redeliveries; single-writer WAL serializes writes under contention. | Load-test a 30-tenant, 200-endpoint topology under mixed latencies to measure write-lock waits; migrate stream heads and claims to PostgreSQL. |
+| **Scheduling & Isolation** | Sequence strictly reflects API acceptance order. Slow HTTP calls hold worker threads (the 7-slot slow-tenant cap assumes the default 8-thread deployment). Circuit pauses block new claims while in-flight requests finish. | Size and isolate HTTP worker pools based on latency profiles so slow endpoints cannot saturate shared thread capacity. |
+| **Security & Governance** | Assumes trusted operator access; omits tenant authentication, per-endpoint secret stores, full attempt history logs, and retention policies. | Add credential-based tenant identity, scoped operator RBAC, external secret management, automated restore testing, and retention policies tied to stream/delivery IDs. |
 
-Publish event accepts a JSON object. Inspect opens a live explanation. Replay is available for quarantined deliveries and restores the stream in order. The light/dark setting persists in your browser. Empty chart windows mean no recent activity. Connection failures show a retry status with the last observed values retained.
-
-AUTHOR_NAME and AUTHOR_EMAIL configure attribution. The local demonstration assumes trusted operator access.
-
-Every automatic claim consumes an attempt, including a lease that expires with an unknown remote outcome. Exhaustion clears ownership and quarantines the stream. Ordered replay starts a fresh attempt budget with the original IDs. A partner that already applied the head must deduplicate its replay.
-
-## Hardening verification
-
-Run `python -m unittest discover -s tests -v`, `python -m harness.live`, and `python -m harness.flood` from this directory. To profile contention, run `python -m harness.topology --replicas 1` and `python -m harness.topology --replicas 2 --slow-tenants 2`.
-
-For rolling verification, set `TRACE_WORKER_CLAIMS=1` before starting Compose. In PowerShell, run `$env:TRACE_WORKER_CLAIMS='1'`, then `docker compose up -d --build --wait`, then `python -m harness.rolling`. The trace logs claim IDs and the drain marker for this disposable verification stack.
-
-Deploy verifier trust in the new key, enable both signer versions, allow existing requests to drain, then use only the new signer and retire old verifier trust. A partner that trusts either signer version can accept valid overlap requests.
-
-See [hardening verification](evidence/hardening.md) for the starting revision and publishing status.
-
-Set `SLOW_ENDPOINTS` to a JSON array of tenant-qualified endpoint IDs. One thread per worker skips these endpoints, keeping capacity for other endpoints when several known slow partners are active. This depends on correct classification.
+Configured slow endpoints are listed in `SLOW_ENDPOINTS`, a JSON array of tenant-qualified IDs. One thread per worker skips those endpoints. Expired claims consume attempts and ordered replay preserves delivery IDs. To exercise the staged 30-tenant topology, run `python -m harness.topology --replicas 2 --slow-tenants 2`.
