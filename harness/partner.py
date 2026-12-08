@@ -71,7 +71,7 @@ async def receive(mode:str, request:Request):
             status=429
         elif mode=="pause" and first and event["payload"].get("event")=="paid":
             status=429
-        elif mode=="breaker" and db.execute("SELECT count(*) FROM calls WHERE ep='breaker'").fetchone()[0] < 5:
+        elif mode=="breaker" and first and db.execute("SELECT count(*) FROM calls WHERE ep='breaker' AND status=503").fetchone()[0] < 5:
             status=503
         elif mode=="poison" and event["payload"].get("event")=="first" and db.execute(
             "SELECT count(*) FROM calls WHERE id=?", (event["delivery_id"],)).fetchone()[0] < 2:
