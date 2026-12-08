@@ -166,3 +166,7 @@ def monitor_data(tenant: str = ""):
                 deliveries=deliveries,series=series,
                 profile={"name":os.environ.get("AUTHOR_NAME","Gokul Raj"),
                          "email":os.environ.get("AUTHOR_EMAIL","")})
+
+@app.get("/dashboard.js", include_in_schema=False)
+def dashboard_script():
+    return FileResponse(Path(__file__).with_name("dashboard.js"), media_type="text/javascript")
