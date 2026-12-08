@@ -78,7 +78,7 @@ async function refresh() {
   byId('email').textContent=data.profile.email;
   byId('email').href='mailto:'+data.profile.email;
   byId('connection').textContent='Live · updated '+new Date(data.observed_at*1000).toLocaleTimeString();
-  if(selected) await inspect(selected);
+  if(selected && byId("inspection").open) await inspect(selected, false);
  } catch(error) {byId('connection').textContent='Connection interrupted · retrying';}
 }
 byId('filter').onchange=refresh;
@@ -87,17 +87,24 @@ themeButton.addEventListener('click',()=>latest&&chart(latest.series));
 async function poll(){await refresh();setTimeout(poll,2000);}
 poll();
 
-async function inspect(id) {
+async function inspect(id, open = true) {
  selected=id;
+ const dialog=byId('inspection');
+ if(open) {
+  byId('detail').textContent='Loading delivery explanation...';
+  byId('replay').hidden=true;
+  if(!dialog.open) dialog.showModal();
+ }
  try {
   const data=await request('/deliveries/'+encodeURIComponent(id)+'/explain');
+  if(selected!==id || !dialog.open) return;
   const lines=['Delivery '+id,'State: '+data.state,'Reason: '+data.reason.replaceAll('_',' ')];
   if(data.head) lines.push('Blocking head: '+data.head.id,'Sequence: '+data.head.sequence,'Head condition: '+data.head.reason.replaceAll('_',' '),'Last HTTP status: '+(data.head.last_status??'No attempt recorded'));
   for(const [key,deadline] of Object.entries(data.controls||{})) lines.push(key.replaceAll('_',' ')+': '+new Date(deadline*1000).toLocaleTimeString());
   if(data.finished) lines.push('Acknowledged: '+new Date(data.finished*1000).toLocaleString());
   byId('detail').textContent=lines.join('\n');
   byId('replay').hidden=data.state!=='dead';
- }catch(error){byId('detail').textContent=error.message;}
+ }catch(error){if(selected===id && dialog.open) byId('detail').textContent=error.message;}
 }
 async function publish(tenant, part, payload) {
  return request('/events',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tenant,partition_key:part,event_id:crypto.randomUUID(),payload})});
@@ -132,4 +139,12 @@ byId('demo').onclick=()=>action(byId('demo'),async()=>{
 byId('replay').onclick=()=>action(byId('replay'),async()=>{
  const result=await request('/deliveries/'+encodeURIComponent(selected)+'/replay',{method:'POST'});
  byId('notice').textContent='Restored '+result.restored+' deliveries in stream order.';
+});
+
+byId('closeInspection').onclick=()=>byId('inspection').close();
+byId('inspection').addEventListener('close',()=>{selected='';});
+byId('inspection').addEventListener('click',event=>{
+ if(event.target!==event.currentTarget) return;
+ const bounds=event.currentTarget.getBoundingClientRect();
+ if(event.clientX<bounds.left || event.clientX>bounds.right || event.clientY<bounds.top || event.clientY>bounds.bottom) event.currentTarget.close();
 });
