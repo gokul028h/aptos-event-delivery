@@ -1,0 +1,123 @@
+import hashlib
+import hmac
+import json
+import os
+import random
+import signal
+import threading
+import time
+import uuid
+from email.utils import parsedate_to_datetime
+
+import httpx
+
+from app.db import init, transaction
+
+LEASE = 45
+LIMIT = int(os.environ.get("MAX_ATTEMPTS", 8))
+STOP = threading.Event()
+
+
+def signatures(body):
+    keys = json.loads(os.environ["SIGNING_KEYS"])
+    return ",".join(k+"="+hmac.new(v.encode(), body, hashlib.sha256).hexdigest() for k,v in keys.items())
+
+
+def retry_seconds(value, now):
+    try:
+        return max(0, int(value))
+    except (ValueError, TypeError):
+        try:
+            return max(0, parsedate_to_datetime(value).timestamp()-now)
+        except (ValueError, TypeError, OverflowError):
+            return 1
+
+
+def claim(now):
+    with transaction(True) as db:
+        # Stride scheduling: one dispatch advances virtual time inversely to weight.
+        tenants = db.execute("SELECT * FROM tenants ORDER BY pass,id").fetchall()
+        for tenant in tenants:
+            job = db.execute("""
+              SELECT j.*, e.url,e.rate,e.tokens,e.refill,e.opened,e.probe,v.payload
+              FROM jobs j JOIN endpoints e ON e.id=j.ep JOIN events v ON v.seq=j.seq
+              WHERE j.tenant=? AND j.head=1 AND j.state='pending' AND j.due<=?
+                AND e.pause<=? AND e.opened<=?
+                AND (e.probe='' OR NOT EXISTS
+                  (SELECT 1 FROM jobs p WHERE p.id=e.probe AND p.due>? AND p.owner!=''))
+                AND min(max(1,e.rate),e.tokens+max(0,?-e.refill)*e.rate)>=1
+              ORDER BY j.due,j.seq LIMIT 1
+            """,(tenant["id"],now,now,now,now,now)).fetchone()
+            if not job:
+                continue
+            token = uuid.uuid4().hex
+            tokens = min(max(1,job["rate"]),job["tokens"]+(now-job["refill"])*job["rate"])
+            db.execute("UPDATE endpoints SET tokens=?, refill=?, probe=? WHERE id=?",
+                       (tokens-1,now,job["id"] if job["opened"] else "",job["ep"]))
+            db.execute("UPDATE jobs SET owner=?,due=?,attempts=attempts+1 WHERE id=?",
+                       (token,now+LEASE,job["id"]))
+            db.execute("UPDATE tenants SET pass=pass+1.0/weight WHERE id=?", (tenant["id"],))
+            return dict(job,owner=token,attempts=job["attempts"]+1)
+    return None
+
+
+def finish(job, status, retry_after, now):
+    with transaction(True) as db:
+        current = db.execute("SELECT owner FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        if current[0]!=job["owner"]:
+            return
+        ep = job["ep"]
+        endpoint = db.execute("SELECT * FROM endpoints WHERE id=?", (ep,)).fetchone()
+        probe = endpoint["probe"]==job["id"]
+        if 200<=status<300:
+            if probe:
+                db.execute("UPDATE endpoints SET opened=0,probe='' WHERE id=?", (ep,))
+                db.execute("DELETE FROM faults WHERE ep=?", (ep,))
+            db.execute("UPDATE jobs SET head=0,state='done',owner='',finished=?,status=? WHERE id=?",
+                       (now,status,job["id"]))
+            db.execute("""UPDATE jobs SET head=1 WHERE id=(SELECT id FROM jobs WHERE ep=? AND part=?
+                          AND seq>? ORDER BY seq LIMIT 1)""",(ep,job["part"],job["seq"]))
+            return
+        if status==429:
+            db.execute("UPDATE endpoints SET pause=max(pause,?) WHERE id=?", (now+retry_seconds(retry_after,now),ep))
+        db.execute("DELETE FROM faults WHERE ep=? AND at<?",(ep,now-10))
+        db.execute("INSERT INTO faults VALUES(?,?)",(ep,now))
+        count = db.execute("SELECT count(*) FROM faults WHERE ep=?", (ep,)).fetchone()[0]
+        if probe or (count>=5 and not endpoint["opened"]):
+            db.execute("UPDATE endpoints SET opened=?,probe='' WHERE id=?", (now+30,ep))
+        delay = random.uniform(0.5,1)*min(60,2**min(6, job["attempts"]-1))
+        db.execute("UPDATE jobs SET owner='',due=?,status=? WHERE id=?", (now+delay,status,job["id"]))
+        if job["attempts"]>=LIMIT:
+            db.execute("UPDATE jobs SET state='dead' WHERE ep=? AND part=? AND seq>=?", (ep,job["part"],job["seq"]))
+
+
+def run():
+    with httpx.Client(timeout=15, trust_env=False) as client:
+        while not STOP.is_set():
+            job = claim(time.time())
+            if job is None:
+                STOP.wait(0.05)
+                continue
+            body = json.dumps({"delivery_id":job["id"],"tenant":job["tenant"],"partition_key":job["part"],
+                               "sequence":job["seq"],"payload":json.loads(job["payload"])},separators=(",",":")).encode()
+            try:
+                response = client.post(job["url"],content=body,headers={"Content-Type":"application/json",
+                    "X-Delivery-ID":job["id"],"X-Signature":signatures(body)})
+                status, retry = response.status_code,response.headers.get("retry-after")
+            except httpx.RequestError:
+                status, retry = 0,None
+            finish(job,status,retry,time.time())
+
+
+if __name__=="__main__":
+    init()
+    signatures(b"")
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    while not STOP.wait(1):
+        if any(not thread.is_alive() for thread in threads):
+            os._exit(1)
+    for thread in threads:
+        thread.join()
