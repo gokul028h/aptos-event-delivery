@@ -138,6 +138,13 @@ def controls():
         assert blocked["reason"] == "earlier_delivery_pending" and blocked["head"]["id"] == paid[1]
         assert blocked["head"]["reason"] == "endpoint_retry_after" and blocked["controls"]["endpoint_retry_after"] > time.time()
         assert run.explain(shipped[0])["reason"] == "acknowledged"
+        with closing(sqlite3.connect(run.db)) as conn:
+            conn.executescript("""
+                CREATE TABLE breaker_claims(at REAL);
+                CREATE TRIGGER observe_breaker AFTER UPDATE OF owner ON jobs
+                WHEN NEW.ep='circuit/breaker' AND NEW.owner!=''
+                BEGIN INSERT INTO breaker_claims VALUES(NEW.due-45); END;
+            """)
         circuit = [run.send("circuit", i, str(i))[0] for i in range(9)]
         def breaker():
             data = run.client.get(run.api + "/metrics").json()
@@ -175,12 +182,10 @@ def controls():
         assert breaker()["opened"] == 0
         with closing(sqlite3.connect(run.receipt_db)) as conn:
             calls = conn.execute("SELECT status,at FROM calls WHERE ep='breaker' ORDER BY n").fetchall()
-        # Already dispatched requests may finish during cooldown. Every failed head retries after it.
-        for delivery in circuit:
-            with closing(sqlite3.connect(run.receipt_db)) as conn:
-                times = conn.execute("SELECT status,at FROM calls WHERE id=? ORDER BY n", (delivery,)).fetchall()
-            if times[0][0] == 503:
-                assert times[-1][1] >= opened
+        # Reservations before the threshold may complete during cooldown.
+        with closing(sqlite3.connect(run.db)) as conn:
+            claims = [at for at, in conn.execute("SELECT at FROM breaker_claims")]
+        assert not any(opened-30 < at < opened for at in claims), claims
         print(json.dumps(dict(test="controls", blocked=blocked, after=run.explain(shipped[1]), replay=len(replay),
                               key_stages=versions, receipt_gaps_s=gaps, claim_gaps_s=claim_gaps, circuit_until=opened, circuit_calls=calls)), flush=True)
 
