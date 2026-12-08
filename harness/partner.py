@@ -47,7 +47,7 @@ async def receive(mode:str, request:Request):
     supplied=dict(item.split("=",1) for item in request.headers.get("x-signature","").split(",") if "=" in item)
     verified = {k for k, v in keys.items() if hmac.compare_digest(
         supplied.get(k, ""), hmac.new(v.encode(), body, hashlib.sha256).hexdigest())}
-    if not verified or verified != supplied.keys():
+    if not verified:
         raise HTTPException(401,"invalid signature")
     event=json.loads(body)
     if mode=="slow":
